@@ -16,6 +16,7 @@ import { useAutoReplyConfig } from '@/hooks/useAutoReplyConfig'
 import { AIReplySetting } from './components/AIReplySetting'
 import { BlocklistManager } from './components/BlocklistManager'
 import { CompassSetting } from './components/CompassSetting'
+import { DataExportSetting } from './components/DataExportSetting'
 import { HideUsernameSetting } from './components/HideUsernameSetting'
 import { KeywordReplySetting } from './components/KeywordReplySetting'
 import { ListeningSourceSetting } from './components/ListeningSourceSetting'
@@ -83,6 +84,8 @@ export default function AutoReplySettings() {
           <BlocklistManager />
           <Separator />
           <WebSocketSetting />
+          <Separator />
+          <DataExportSetting />
         </CardContent>
         <CardFooter className="flex justify-between">
           <p className="text-xs text-muted-foreground">设置会自动保存</p>

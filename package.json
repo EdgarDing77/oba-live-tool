@@ -1,12 +1,16 @@
 {
   "name": "oba-live-tool",
   "type": "module",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "private": true,
-  "description": "直播工具，用于直播带货，能自动弹窗，自动发言",
-  "author": "qiutongxue",
+  "description": "直播工具，用于直播带货，能自动弹窗，自动发言，支持实时数据导出",
+  "author": "EdgarDing77",
   "license": "MIT",
   "main": "dist-electron/main/index.js",
+  "buildInfo": {
+    "githubOwner": "EdgarDing77",
+    "githubRepo": "oba-live-tool"
+  },
   "debug": {
     "env": {
       "VITE_DEV_SERVER_URL": "http://127.0.0.1:7777/"
@@ -18,6 +22,7 @@
     "preview": "vite preview",
     "pretest": "vite build --mode=test",
     "test": "vitest run",
+    "verify-export": "tsx scripts/verify-export.ts",
     "prepare": "husky",
     "bump": "bumpp --no-commit --no-tag --no-push && changelogen --output",
     "release": "node ./scripts/release",

@@ -26,8 +26,8 @@ type LatestYml = {
   releaseDate: string
 }
 
-const GITHUB_OWNER = 'qiutongxue'
-const GITHUB_REPO = 'oba-live-tool'
+const GITHUB_OWNER = packageJson.buildInfo?.githubOwner ?? 'EdgarDing77'
+const GITHUB_REPO = packageJson.buildInfo?.githubRepo ?? 'oba-live-tool'
 const CDN_URL = 'https://fastly.jsdelivr.net/gh/'
 const PRODUCT_NAME = packageJson.name
 
