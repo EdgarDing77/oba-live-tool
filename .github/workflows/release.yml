@@ -11,8 +11,11 @@ jobs:
       contents: write
     runs-on: ${{ matrix.os }}
     strategy:
+      # 单个平台失败不影响另一个平台产出安装包
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest] 
+        # 固定用 macos-14：macos-latest 在部分时段拿不到 runner，job 会卡 15 分钟后被取消
+        os: [windows-latest, macos-14]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
