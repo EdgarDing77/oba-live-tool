@@ -10,12 +10,15 @@ jobs:
     permissions:
       contents: write
     runs-on: ${{ matrix.os }}
+    # 构建超时明确报出来，避免 runner 拿不到时静默取消
+    timeout-minutes: 40
     strategy:
       # 单个平台失败不影响另一个平台产出安装包
       fail-fast: false
       matrix:
-        # 固定用 macos-14：macos-latest 在部分时段拿不到 runner，job 会卡 15 分钟后被取消
-        os: [windows-latest, macos-14]
+        # macos-latest / macos-14 在部分时段拿不到 runner，job 会卡住或被立即取消
+        # macos-13 为 Intel 镜像，供给最充足，作为兜底
+        os: [windows-latest, macos-13, macos-14]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
