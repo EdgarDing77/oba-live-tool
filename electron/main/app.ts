@@ -6,6 +6,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { emitter } from './event/eventBus'
 import { updateManager } from './managers/UpdateManager'
+import { commentExportService } from './services/CommentExportService'
 import { providerService } from './services/ProviderService'
 import windowManager from './windowManager'
 import './ipc'
@@ -143,6 +144,11 @@ app.on('window-all-closed', async () => {
   win = null
   accountManager.cleanup()
   if (process.platform !== 'darwin') app.quit()
+})
+
+// 退出前关闭实时数据落盘的写入流，避免尾部数据丢失
+app.on('before-quit', () => {
+  commentExportService.closeAll()
 })
 
 app.on('second-instance', () => {

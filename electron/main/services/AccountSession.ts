@@ -145,7 +145,12 @@ export class AccountSession {
 
   public async sendRedPacket(duration: string): Result.ResultAsync<void, Error> {
     if (!isSendRedPacket(this.platform)) {
-      return Result.fail(new TaskNotSupportedError({ taskName: '一键发红包', targetName: this.platform.platformName }))
+      return Result.fail(
+        new TaskNotSupportedError({
+          taskName: '一键发红包',
+          targetName: this.platform.platformName,
+        }),
+      )
     }
     return this.platform.sendRedPacket(duration)
   }
@@ -178,7 +183,7 @@ function makeTask<T extends LiveControlTask>(
     return createSendBatchMessageTask(platform, task.config, logger)
   }
   if (task.type === 'comment-listener' && isCommentListener(platform)) {
-    return createCommentListenerTask(platform, task.config, account, logger)
+    return createCommentListenerTask(platform, task.config, account, logger, platform.platformName)
   }
   if (task.type === 'pin-comment' && isPinComment(platform)) {
     return createPinCommentTask(platform, task.config.comment, account.id, logger)

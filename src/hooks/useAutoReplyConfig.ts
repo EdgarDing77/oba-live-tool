@@ -29,6 +29,10 @@ interface AutoReplyBaseConfig {
     enable: boolean
     port: number
   }
+  /** 实时数据落盘 */
+  dataExport?: {
+    enable: boolean
+  }
 }
 
 export type SimpleEventReplyMessage = string | { content: string; filter: StringFilterConfig }
@@ -107,6 +111,9 @@ const createDefaultConfig = (): AutoReplyConfig => {
     ws: {
       enable: false,
       port: 12354,
+    },
+    dataExport: {
+      enable: false,
     },
   }
 }
@@ -214,6 +221,9 @@ export const useAutoReplyConfig = () => {
     },
     updateWSConfig: (wsConfig: DeepPartial<AutoReplyConfig['ws']>) => {
       store.updateConfig(currentAccountId, { ws: wsConfig })
+    },
+    updateDataExportConfig: (dataExportConfig: DeepPartial<AutoReplyConfig['dataExport']>) => {
+      store.updateConfig(currentAccountId, { dataExport: dataExportConfig })
     },
     updatePinCommentConfig: (pinCommentConfig: DeepPartial<AutoReplyConfig['pinComment']>) => {
       store.updateConfig(currentAccountId, {

@@ -49,6 +49,12 @@ export const IPC_CHANNELS = {
     save: 'config:save',
     load: 'config:load',
   },
+  // 实时数据导出
+  commentExport: {
+    listFiles: 'commentExport:listFiles',
+    exportCsv: 'commentExport:exportCsv',
+    openFolder: 'commentExport:openFolder',
+  },
   chrome: {
     getPath: 'chrome:getPath',
     setPath: 'chrome:setPath',

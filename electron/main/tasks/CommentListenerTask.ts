@@ -2,6 +2,7 @@ import { Result } from '@praha/byethrow'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import type { ScopedLogger } from '#/logger'
 import type { ICommentListener } from '#/platforms/IPlatform'
+import { commentExportService } from '#/services/CommentExportService'
 import { WebSocketService } from '#/services/WebSocketService'
 import windowManager from '#/windowManager'
 import { createTask } from './BaseTask'
@@ -14,9 +15,34 @@ export function createCommentListenerTask(
   config: CommentListenerConfig,
   account: Account,
   _logger: ScopedLogger,
+  platformName: string,
 ) {
   const logger = _logger.scope(TASK_NAME)
   let wsService: WebSocketService | null
+  /** 实时数据落盘开关是否已经生效 */
+  let exportEnabled = false
+
+  async function startExport() {
+    exportEnabled = true
+    try {
+      await commentExportService.open({
+        platform: platformName,
+        accountId: account.id,
+        accountName: account.name,
+        source: config.source,
+      })
+    } catch (err) {
+      // 落盘失败不应该影响评论监听本身
+      exportEnabled = false
+      logger.error('启动实时数据落盘失败：', err)
+    }
+  }
+
+  function stopExport() {
+    if (!exportEnabled) return
+    exportEnabled = false
+    commentExportService.close(account.id)
+  }
 
   async function execute() {
     try {
@@ -27,6 +53,9 @@ export function createCommentListenerTask(
           wsService?.stop(err)
           wsService = null
         })
+      }
+      if (config.dataExport?.enable) {
+        await startExport()
       }
       await platform.startCommentListener(broadcastMessage, config.source)
       logger.info('开始监听评论')
@@ -48,6 +77,11 @@ export function createCommentListenerTask(
     })
 
     wsService?.broadcast(comment)
+
+    // 落盘到本地文件，不依赖外部客户端连接
+    if (exportEnabled) {
+      commentExportService.append(account.id, comment)
+    }
   }
 
   function updateConfig(cfg: Partial<CommentListenerConfig>) {
@@ -64,8 +98,17 @@ export function createCommentListenerTask(
     }
     if (cfg.source && config.source !== cfg.source) {
       config.source = cfg.source
+      commentExportService.setSource(account.id, cfg.source)
       platform.stopCommentListener()
       platform.startCommentListener(broadcastMessage, cfg.source)
+    }
+    if (cfg.dataExport) {
+      config.dataExport = cfg.dataExport
+      if (cfg.dataExport.enable && !exportEnabled) {
+        startExport()
+      } else if (!cfg.dataExport.enable && exportEnabled) {
+        stopExport()
+      }
     }
     return Result.succeed()
   }
@@ -83,6 +126,7 @@ export function createCommentListenerTask(
         platform.stopCommentListener()
         wsService?.stop()
         wsService = null
+        stopExport()
       },
     },
   )

@@ -100,6 +100,11 @@ export interface IpcChannels {
   // 一键发红包
   [IPC_CHANNELS.tasks.redPacket.send]: (accountId: string, duration: string) => boolean
 
+  // 实时数据导出
+  [IPC_CHANNELS.commentExport.listFiles]: () => ExportFileInfo[]
+  [IPC_CHANNELS.commentExport.exportCsv]: (accountId?: string) => ExportCsvResult
+  [IPC_CHANNELS.commentExport.openFolder]: () => string
+
   // Updater
   [IPC_CHANNELS.updater.checkUpdate]: () => Promise<
     { latestVersion: string; currentVersion: string; releaseNote?: string } | undefined

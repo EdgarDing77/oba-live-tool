@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.7.0
+
+[compare changes](https://github.com/EdgarDing77/oba-live-tool/compare/v1.6.3...v1.7.0)
+
+### ✨ Features
+
+- **实时数据导出**: 新增「导出实时数据」开关，监听期间把评论、进店、点赞、关注、下单等实时消息以 JSON Lines 格式落盘到本地 `exports` 目录，按「平台_账号_日期」分文件存放
+- **导出 CSV**: 「自动回复」页面新增导出按钮，可把已记录的数据一键转换为 CSV（含 BOM，Excel 中文不乱码），并支持一键打开数据目录
+
+### 🔧 Build
+
+- 更新源切换为 `EdgarDing77/oba-live-tool`，自动更新不再指向原项目
+- 移除同步到 Gitee 的工作流，`providers` 自动更新改为手动触发
+
 ## v1.6.3
 
 [compare changes](https://github.com/qiutongxue/oba-live-tool/compare/v1.6.1...v1.6.3)

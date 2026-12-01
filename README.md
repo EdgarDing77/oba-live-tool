@@ -5,9 +5,9 @@
   <p> 抖音小店/巨量百应/抖音团购/小红书/视频号/快手小店/淘宝直播小工具 </p>
   <br>
 
-[![GitHub Release][github release badge]](https://github.com/qiutongxue/oba-live-tool/releases/latest)
+[![GitHub Release][github release badge]](https://github.com/EdgarDing77/oba-live-tool/releases/latest)
 ![GitHub][github license badge]
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qiutongxue/oba-live-tool)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/EdgarDing77/oba-live-tool)
  
 </div>
 
@@ -33,6 +33,8 @@
 
 🤖 **AI 智能助理**：接入 DeepSeek，支持官方、OpenRouter、硅基流动、火山引擎等所有支持 openai chat接口的提供商
 
+📊 **实时数据导出**：监听期间把评论、进店、点赞、下单等实时消息落盘为 JSON Lines，一键导出 CSV 供数据分析
+
 ## 🚀 快速开始
 
 ### 系统要求
@@ -43,16 +45,26 @@
 
 ### 下载安装
 
-访问 [Releases](https://github.com/qiutongxue/oba-live-tool/releases/latest) 页面下载最新版本安装包
+访问 [Releases](https://github.com/EdgarDing77/oba-live-tool/releases/latest) 页面下载最新版本安装包
 
 ### 源码构建
 
 ```bash
-git clone https://github.com/qiutongxue/oba-live-tool.git
+git clone https://github.com/EdgarDing77/oba-live-tool.git
 cd oba-live-tool
 pnpm install
 pnpm build
 # 构建在项目根目录的 /release 文件夹下
+```
+
+### 开发辅助脚本
+
+```bash
+# 校验实时数据导出的 CSV 生成逻辑（中文/逗号/引号/换行等边界情况）
+pnpm verify-export
+
+# 连上本机运行中的 WebSocket 服务，实时打印监听到的消息（零依赖）
+python3 scripts/ws_probe.py 127.0.0.1 12354 60
 ```
 
 
@@ -179,7 +191,35 @@ pnpm build
 
 WebSocket 功能负责将监听到的评论信息广播到所有连接的客户端。可以在自动回复的设置页面中开启 WebSocket 服务，并配置相应的端口号。开启 WebSocket 并点击「开始监听」后，应用会自行启动 WebSocket **服务端**，绑定本机所有 ip 接口（`0.0.0.0`）。
 
-发送格式为 JSON 字符串，[类型定义参照这里](https://github.com/qiutongxue/oba-live-tool/blob/3c482728ac94ab33c76e072ed0424f9507a9dc3f/shared/types.d.ts#L84-L171)
+发送格式为 JSON 字符串，[类型定义参照这里](https://github.com/EdgarDing77/oba-live-tool/blob/3c482728ac94ab33c76e072ed0424f9507a9dc3f/shared/types.d.ts#L84-L171)
+
+
+#### 实时数据导出（本分支新增）
+
+「导出实时数据」开关位于 `自动回复` → `设置` → `导出实时数据`。
+
+开启后点击「开始监听」，应用会把监听期间收到的**所有**实时消息按 **JSON Lines**（每行一个 JSON 对象）
+追加写入本地文件。相比 WebSocket 广播，这种方式不依赖外部客户端连接，监听期间的数据不会因为没有客户端
+在线而丢失。
+
+- **文件位置**：应用数据目录下的 `exports` 文件夹
+  - macOS：`~/Library/Application Support/oba-live-tool/exports`
+  - Windows：`%APPDATA%/oba-live-tool/exports`
+- **文件命名**：`平台_账号ID_日期.ndjson`，例如 `抖音小店_default_20261201.ndjson`
+- **写入内容**：平台、账号、监听来源，以及消息本身（`msg_type`、`msg_id`、`nick_name`、`content`、`time` 等）
+
+`msg_type` 的取值与监听来源相关：
+
+| 监听来源 | 可记录的消息类型 |
+| --- | --- |
+| 电商罗盘大屏 | `comment`、`room_enter`、`room_like`、`room_follow`、`live_order`、`subscribe_merchant_vip`、`ecom_fansclub_participate` |
+| 中控台 | `comment` |
+| 视频号 / 小红书 / 淘宝 / 快手 | `comment` |
+
+在「自动回复」页面点击标题栏右侧的 **导出** 按钮，可以把已记录的数据一键转换成 **CSV**（含 BOM，Excel 打开中文不乱码），
+CSV 文件同样生成在 `exports` 目录下。
+
+> 需要完整的「进店 / 点赞 / 下单」等事件数据时，请把监听来源切换为 **电商罗盘大屏**，中控台只能拿到评论文本。
 
 
 ### 发红包
@@ -240,7 +280,7 @@ AI 助手只支持文本对话，在使用 AI 助手功能前，请先设置好�
 设置自定义代理加速方式如下：
 
 1. 找到一个能够代理加速 github release 的站点，如 `gh-proxy.com`
-2. 查看站点提供的加速地址，如下载 1.5.20-windows-x64 版本的地址可以是 `https://gh-proxy.org/https://github.com/qiutongxue/oba-live-tool/releases/download/v1.5.20/oba-live-tool_1.5.20_windows_x64.exe`
+2. 查看站点提供的加速地址，如下载 1.5.20-windows-x64 版本的地址可以是 `https://gh-proxy.org/https://github.com/EdgarDing77/oba-live-tool/releases/download/v1.5.20/oba-live-tool_1.5.20_windows_x64.exe`
 3. 把 `https://github.com/……` 及后面的链接删除，保留前缀 `https://gh-proxy.org/`
 4. 将前缀地址复制到自定义更新源输入框中
 
@@ -256,11 +296,11 @@ AI 助手只支持文本对话，在使用 AI 助手功能前，请先设置好�
 
 ## Star History
 
-[![Star History Chart](https://star-history.dera.page/svg?repos=qiutongxue/oba-live-tool&type=Date)](https://star-history.dera.page/#qiutongxue/oba-live-tool&Date)
+[![Star History Chart](https://star-history.dera.page/svg?repos=EdgarDing77/oba-live-tool&type=Date)](https://star-history.dera.page/#EdgarDing77/oba-live-tool&Date)
 
 <!-- badage -->
 
-[github release badge]: https://img.shields.io/github/v/release/qiutongxue/oba-live-tool?style=flat&logo=github&labelColor=%2324292e&color=%231a7f37
+[github release badge]: https://img.shields.io/github/v/release/EdgarDing77/oba-live-tool?style=flat&logo=github&labelColor=%2324292e&color=%231a7f37
 
 
 [github license badge]: https://img.shields.io/badge/license-MIT-5c6bc0?style=flat&labelColor=24292e

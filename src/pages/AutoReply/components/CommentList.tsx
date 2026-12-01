@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { Pause, Play, RefreshCcw } from 'lucide-react'
+import { Download, FolderOpen, Pause, Play, RefreshCcw } from 'lucide-react'
 import { memo, useId, useMemo, useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { Badge } from '@/components/ui/badge'
@@ -142,6 +142,7 @@ export default function CommentList({
   const isConnected = useCurrentLiveControl(context => context.isConnected)
   const { toast } = useToast()
   const [hideHost, setHideHost] = useState(false)
+  const [isExporting, setIsExporting] = useState(false)
   const { currentAccountId } = useAccounts()
 
   // 手动启动监听评论
@@ -159,6 +160,7 @@ export default function CommentList({
         {
           source: config.entry,
           ws: config.ws?.enable ? { port: config.ws.port } : undefined,
+          dataExport: config.dataExport?.enable ? { enable: true } : undefined,
         },
       )
       if (!result) throw new Error('监听评论失败')
@@ -181,6 +183,36 @@ export default function CommentList({
       toast.success('已停止监听评论')
     } catch (_error) {
       toast.error('停止监听评论失败')
+    }
+  }
+
+  // 导出实时数据为 CSV
+  const exportCsv = async () => {
+    if (isExporting) return
+    setIsExporting(true)
+    try {
+      const result = await window.ipcRenderer.invoke(IPC_CHANNELS.commentExport.exportCsv)
+      if (!result?.ok) {
+        toast.error(result?.error || '导出失败')
+        return
+      }
+      if ((result.count ?? 0) === 0) {
+        toast.error('暂无已记录的数据')
+        return
+      }
+      toast.success(`已导出 ${result.count} 条数据：${result.fileName}`)
+    } catch (_error) {
+      toast.error('导出失败')
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
+  const openExportFolder = async () => {
+    try {
+      await window.ipcRenderer.invoke(IPC_CHANNELS.commentExport.openFolder)
+    } catch (_error) {
+      toast.error('打开导出目录失败')
     }
   }
 
@@ -251,6 +283,19 @@ export default function CommentList({
               )}
             </>
           )}
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={exportCsv}
+            disabled={isExporting}
+            title="导出实时数据为 CSV"
+          >
+            <Download className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="icon" onClick={openExportFolder} title="打开数据目录">
+            <FolderOpen className="h-4 w-4" />
+          </Button>
         </div>
       </CardHeader>
       <Separator />

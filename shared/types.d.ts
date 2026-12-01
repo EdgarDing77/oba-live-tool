@@ -77,6 +77,27 @@ declare interface CommentListenerConfig {
   ws?: {
     port: number
   }
+  /** 实时数据落盘开关，开启后监听期间的消息会写入本地文件 */
+  dataExport?: {
+    enable: boolean
+  }
+}
+
+/** 导出目录下的数据文件信息 */
+declare type ExportFileInfo = {
+  name: string
+  filePath: string
+  size: number
+  modifiedAt: number
+}
+
+/** 导出 CSV 的结果 */
+declare type ExportCsvResult = {
+  ok: boolean
+  filePath?: string
+  fileName?: string
+  count?: number
+  error?: string
 }
 
 declare type CommentListenerTask = {
