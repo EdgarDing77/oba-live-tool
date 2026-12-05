@@ -1,7 +1,7 @@
 {
   "name": "oba-live-tool",
   "type": "module",
-  "version": "1.7.0",
+  "version": "1.8.0-beta.1",
   "private": true,
   "description": "直播工具，用于直播带货，能自动弹窗，自动发言，支持实时数据导出",
   "author": "EdgarDing77",
@@ -23,6 +23,9 @@
     "pretest": "vite build --mode=test",
     "test": "vitest run",
     "verify-export": "tsx scripts/verify-export.ts",
+    "verify:rooms": "tsx scripts/verify-room-runtime.ts && tsx scripts/verify-comment-sessions.ts && tsx scripts/verify-export.ts",
+    "verify:room-browsers": "tsx scripts/verify-room-browsers.ts",
+    "verify:workspace": "node scripts/verify-workspace.mjs",
     "prepare": "husky",
     "bump": "bumpp --no-commit --no-tag --no-push && changelogen --output",
     "release": "node ./scripts/release",
@@ -30,9 +33,7 @@
   },
   "dependencies": {
     "electron-updater": "6.6.2",
-    "playwright": "^1.50.0",
-    "playwright-extra": "^4.3.6",
-    "puppeteer-extra-plugin-stealth": "^2.11.2"
+    "playwright": "^1.50.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.10",

@@ -2,7 +2,7 @@
 /**
  * 通过 Chrome DevTools Protocol 在运行中的 Electron 应用里执行表达式。
  *
- * 应用在 app.ts 里开启了 remote-debugging-port 9222，因此可以直接
+ * 开发时通过 OBA_LOCAL_DEBUG=1 pnpm dev 启用本机 9222 端口，然后可以
  * 拿到渲染进程的 window 对象，驱动真实的 IPC 通道做端到端验证。
  *
  * 用法: node scripts/cdp-eval.js '<js 表达式>'
@@ -66,7 +66,9 @@ async function main() {
 
   if (result.exceptionDetails) {
     console.error('❌ 执行抛错:')
-    console.error(result.exceptionDetails.exception?.description || JSON.stringify(result.exceptionDetails))
+    console.error(
+      result.exceptionDetails.exception?.description || JSON.stringify(result.exceptionDetails),
+    )
     process.exitCode = 1
   } else {
     const value = result.result?.value

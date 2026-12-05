@@ -6,6 +6,7 @@ import type { IPerformPopup } from '#/platforms/IPlatform'
 import { mergeWithoutArray, randomInt, takeScreenshot } from '#/utils'
 import windowManager from '#/windowManager'
 import { createIntervalTask } from './IntervalTask'
+import { buildPopupSequence } from './popupSequence'
 import { runWithRetry } from './retry'
 
 const TASK_NAME = '自动弹窗'
@@ -13,30 +14,6 @@ const TASK_NAME = '自动弹窗'
 const retryOptions = {
   maxRetries: 3,
   retryDelay: 1000,
-}
-
-/**
- * 将 goodsItems 展开为执行序列：每个 item 按 repeatCount 展开
- * 返回 { id, interval } 数组
- */
-function buildExecutionQueue(config: AutoPopupConfig): { id: number; interval: [number, number] }[] {
-  const globalInterval = config.scheduler.interval
-  const items = config.goodsItems
-  if (!items || items.length === 0) {
-    // 兼容旧配置：没有 goodsItems 时用 goodsIds
-    return config.goodsIds.map(id => ({ id, interval: globalInterval }))
-  }
-  const queue: { id: number; interval: [number, number] }[] = []
-  for (const item of items) {
-    const count = Math.max(1, Math.min(item.repeatCount ?? 1, 10000))
-    const interval = item.itemInterval && item.itemInterval[0] > 0 && item.itemInterval[1] > 0
-      ? item.itemInterval
-      : globalInterval
-    for (let i = 0; i < count; i++) {
-      queue.push({ id: item.id, interval })
-    }
-  }
-  return queue
 }
 
 export function createAutoPopupTask(
@@ -47,7 +24,7 @@ export function createAutoPopupTask(
 ) {
   const logger = _logger.scope(TASK_NAME)
   let config = { ...taskConfig }
-  let queue = buildExecutionQueue(config)
+  let queue = buildPopupSequence(config)
   let queueIndex = -1
 
   const intervalTaskResult = createIntervalTask(execute, {
@@ -97,7 +74,7 @@ export function createAutoPopupTask(
     } else {
       queueIndex = (queueIndex + 1) % queue.length
     }
-    return queue[queueIndex]
+    return queue.at(queueIndex)
   }
 
   function validateConfig(userConfig: AutoPopupConfig) {
@@ -110,10 +87,6 @@ export function createAutoPopupTask(
           return Result.fail(new Error('商品配置验证失败: 必须提供至少一个商品ID'))
         return Result.succeed()
       }),
-      Result.inspect(() => {
-        const q = buildExecutionQueue(userConfig)
-        logger.info(`商品配置验证通过，共加载 ${q.length} 个弹窗任务`)
-      }),
     )
   }
 
@@ -121,10 +94,9 @@ export function createAutoPopupTask(
     const mergedConfig = mergeWithoutArray(config, newConfig)
     return Result.pipe(
       validateConfig(mergedConfig),
-      Result.andThen(_ => intervalTask.validateInterval(mergedConfig.scheduler.interval)),
       Result.inspect(() => {
         config = mergedConfig
-        queue = buildExecutionQueue(config)
+        queue = buildPopupSequence(config)
         queueIndex = -1
         // 更新配置后重新启动任务
         intervalTask.restart()

@@ -99,6 +99,7 @@ interface XiaohongshuSendCommentResponse {
 
 export class XiaohongshuCommentListener {
   private client: CDPSession | null = null
+  private stopped = false
   private accountName = ''
   private handleComment: (comment: LiveMessage) => void = () => {}
 
@@ -114,10 +115,16 @@ export class XiaohongshuCommentListener {
 
   async startCommentListener(onComment: (comment: LiveMessage) => void): Promise<void> {
     if (!this.client) {
-      this.client = await this.getCDPSession()
+      const client = await this.getCDPSession()
+      if (this.stopped) {
+        await client.detach().catch(() => {})
+        return
+      }
+      this.client = client
     }
     this.handleComment = onComment
-    this.client.send('Network.enable')
+    await this.client.send('Network.enable')
+    if (this.stopped) return
     this.client.on('Network.webSocketFrameReceived', this.handleWebSocketResponse)
     // 还有主动发送的消息，不会通过 WebSocket
     this.page.on('response', this.handleResponse)
@@ -177,7 +184,8 @@ export class XiaohongshuCommentListener {
 
   stopCommentListener(): void {
     this.client?.off('Network.webSocketFrameReceived', this.handleWebSocketResponse)
-    this.client?.send('Network.disable')
+    this.stopped = true
+    void this.client?.detach().catch(() => {})
     this.page.off('response', this.handleResponse)
     this.client = null
   }

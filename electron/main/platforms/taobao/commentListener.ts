@@ -76,7 +76,7 @@ interface ReplyJSON {
 export class TaobaoCommentListener {
   constructor(
     private page: Page,
-    private handleComment: (comment: LiveMessage) => void,
+    private handleComment: CommentCallback,
   ) {
     this.handleResponse = this.handleResponse.bind(this)
   }
@@ -95,17 +95,22 @@ export class TaobaoCommentListener {
           return
         }
         for (const comment of json.data.comments) {
-          this.handleComment({
-            msg_type: 'taobao_comment',
-            msg_id: comment.commentId,
-            // 主播：publisherNick
-            // 观众：tbNick(publisherNick)
-            // 鉴于无需关心主播的 publisherNick，这里统一用 tbNick
-            nick_name: comment.tbNick,
-            user_id: comment.publisherId,
-            time: Number(comment.timestamp),
-            content: comment.content,
-          })
+          this.handleComment(
+            {
+              msg_type: 'taobao_comment',
+              msg_id: comment.commentId,
+              // 主播：publisherNick
+              // 观众：tbNick(publisherNick)
+              // 鉴于无需关心主播的 publisherNick，这里统一用 tbNick
+              nick_name: comment.tbNick,
+              user_id: comment.publisherId,
+              time: Number(comment.timestamp),
+              content: comment.content,
+            },
+            comment.renders?.liveId ||
+              new URL(this.page.url()).searchParams.get('liveId') ||
+              undefined,
+          )
         }
       }
     }

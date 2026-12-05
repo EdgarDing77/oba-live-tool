@@ -21,7 +21,8 @@ function setupIpcHandlers() {
   })
 
   typedIpcMainHandle(IPC_CHANNELS.app.openExternal, (_, url: string) => {
-    shell.openExternal(url)
+    const target = new URL(url)
+    if (target.protocol === 'https:') return shell.openExternal(target.href)
   })
 
   typedIpcMainHandle(IPC_CHANNELS.app.getProviders, () => {

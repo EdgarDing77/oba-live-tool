@@ -1,8 +1,8 @@
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { app, BrowserWindow, dialog, shell } from 'electron'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { emitter } from './event/eventBus'
 import { updateManager } from './managers/UpdateManager'
@@ -65,13 +65,16 @@ process.env.APP_ROOT = path.join(__dirname, '../..')
 
 export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
 export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
-export const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
+export const VITE_DEV_SERVER_URL = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL
 
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
   ? path.join(process.env.APP_ROOT, 'public')
   : RENDERER_DIST
 
-app.commandLine.appendSwitch('remote-debugging-port', '9222')
+if (!app.isPackaged && process.env.OBA_LOCAL_DEBUG === '1') {
+  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
+  app.commandLine.appendSwitch('remote-debugging-port', '9222')
+}
 
 // Disable GPU Acceleration for Windows 7
 if (os.release().startsWith('6.1')) app.disableHardwareAcceleration()
@@ -97,16 +100,20 @@ async function createWindow() {
     icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
     webPreferences: {
       preload,
-      // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
-      // nodeIntegration: true,
-      nodeIntegration: process.env.NODE_ENV === 'development',
-      // Consider using contextBridge.exposeInMainWorld
-      // Read more on https://www.electronjs.org/docs/latest/tutorial/context-isolation
-      // contextIsolation: false,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
     },
   })
 
-  windowManager.setMainWindow(win)
+  const rendererUrl = VITE_DEV_SERVER_URL || pathToFileURL(indexHtml).href
+  windowManager.setMainWindow(win, rendererUrl)
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!windowManager.isRendererUrl(url)) event.preventDefault()
+  })
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!windowManager.isRendererUrl(url)) event.preventDefault()
+  })
 
   if (VITE_DEV_SERVER_URL) {
     // #298
@@ -127,12 +134,11 @@ async function createWindow() {
     if (url.startsWith('https:')) shell.openExternal(url)
     return { action: 'deny' }
   })
-
-  // 当返回最新 providers 时推送到渲染进程
-  emitter.on('providers-updated', providers => {
-    win?.webContents.send(IPC_CHANNELS.app.providersUpdated, providers)
-  })
 }
+
+emitter.on('providers-updated', providers => {
+  windowManager.send(IPC_CHANNELS.app.providersUpdated, providers)
+})
 
 app
   .whenReady()
@@ -140,15 +146,40 @@ app
   .then(() => providerService.initialize())
   .then(createWindow)
 
-app.on('window-all-closed', async () => {
+let cleanup: Promise<void> | undefined
+function closeRooms() {
+  cleanup ??= (async () => {
+    try {
+      await accountManager.cleanup()
+    } finally {
+      await commentExportService.closeAll()
+    }
+  })().finally(() => {
+    cleanup = undefined
+  })
+  return cleanup
+}
+
+let quitRequested = false
+let readyToQuit = false
+
+app.on('window-all-closed', () => {
   win = null
-  accountManager.cleanup()
   if (process.platform !== 'darwin') app.quit()
+  else void closeRooms().catch(err => createLogger('关闭直播间').error(err))
 })
 
-// 退出前关闭实时数据落盘的写入流，避免尾部数据丢失
-app.on('before-quit', () => {
-  commentExportService.closeAll()
+app.on('before-quit', event => {
+  if (readyToQuit) return
+  event.preventDefault()
+  if (quitRequested) return
+  quitRequested = true
+  void closeRooms()
+    .catch(err => createLogger('关闭直播间').error(err))
+    .finally(() => {
+      readyToQuit = true
+      app.quit()
+    })
 })
 
 app.on('second-instance', () => {
@@ -159,7 +190,9 @@ app.on('second-instance', () => {
   }
 })
 
-app.on('activate', () => {
+app.on('activate', async () => {
+  await cleanup?.catch(() => {})
+  if (quitRequested) return
   const allWindows = BrowserWindow.getAllWindows()
   if (allWindows.length) {
     allWindows[0].focus()
@@ -181,34 +214,8 @@ process.on('uncaughtException', error => {
 })
 
 process.on('unhandledRejection', reason => {
-  // playwright-extra 插件问题：在 browser.close() 时概率触发
-  // https://github.com/berstend/puppeteer-extra/issues/858
   const logger = createLogger('unhandledRejection')
-  if (
-    reason instanceof Error &&
-    reason.message.includes('cdpSession.send: Target page, context or browser has been closed')
-  ) {
-    return logger.verbose(reason)
-  }
-
   logger.error('--------------未被处理的错误---------------')
   logger.error(reason)
   logger.error('-------------------------------------------')
-})
-
-// New window example arg: new windows url
-ipcMain.handle('open-win', (_, arg) => {
-  const childWindow = new BrowserWindow({
-    webPreferences: {
-      preload,
-      nodeIntegration: true,
-      contextIsolation: false,
-    },
-  })
-
-  if (VITE_DEV_SERVER_URL) {
-    childWindow.loadURL(`${VITE_DEV_SERVER_URL}#${arg}`)
-  } else {
-    childWindow.loadFile(indexHtml, { hash: arg })
-  }
 })

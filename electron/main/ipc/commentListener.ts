@@ -2,6 +2,7 @@ import { Result } from '@praha/byethrow'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { createLogger } from '#/logger'
 import { accountManager } from '#/managers/AccountManager'
+import { isCurrentCommentSession } from '#/tasks/CommentListenerTask'
 import { typedIpcMainHandle } from '#/utils'
 
 const TASK_NAME = '监听评论'
@@ -22,7 +23,7 @@ function setupIpcHandlers() {
           )
           logger.error('启动评论监听失败：', error)
         }),
-        r => r.then(Result.isSuccess),
+        async result => Result.isSuccess(await result),
       )
     },
   )
@@ -43,25 +44,32 @@ function setupIpcHandlers() {
     },
   )
 
-  typedIpcMainHandle(IPC_CHANNELS.tasks.autoReply.sendReply, async (_, accountId, message) => {
-    await Result.pipe(
-      accountManager.getSession(accountId),
-      Result.andThen(accountSession =>
-        accountSession.startTask({
-          type: 'send-batch-messages',
-          config: {
-            messages: [message],
-            count: 1,
-            noSpace: true,
-          },
+  typedIpcMainHandle(
+    IPC_CHANNELS.tasks.autoReply.sendReply,
+    async (_, accountId, message, sessionId) => {
+      if (!isCurrentCommentSession(accountId, sessionId)) return
+      await Result.pipe(
+        accountManager.getSession(accountId),
+        Result.andThen(accountSession =>
+          accountSession.startTask({
+            type: 'send-batch-messages',
+            config: {
+              messages: [message],
+              sessionId,
+              count: 1,
+              noSpace: true,
+            },
+          }),
+        ),
+        Result.inspectError(error => {
+          const logger = createLogger(`@${accountManager.getAccountName(accountId)}`).scope(
+            TASK_NAME,
+          )
+          logger.error('发送回复失败：', error)
         }),
-      ),
-      Result.inspectError(error => {
-        const logger = createLogger(`@${accountManager.getAccountName(accountId)}`).scope(TASK_NAME)
-        logger.error('发送回复失败：', error)
-      }),
-    )
-  })
+      )
+    },
+  )
 }
 
 export function setupAutoReplyIpcHandlers() {

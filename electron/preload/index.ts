@@ -1,5 +1,16 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
 import type { ElectronAPI, IpcChannels } from 'shared/electron-api'
+import { IPC_CHANNELS } from 'shared/ipcChannels'
+
+function collectChannels(group: Record<string, unknown>): string[] {
+  return Object.values(group).flatMap(value =>
+    typeof value === 'string' ? [value] : collectChannels(value as Record<string, unknown>),
+  )
+}
+const channels = new Set(collectChannels(IPC_CHANNELS))
+function assertAppChannel(channel: string) {
+  if (!channels.has(channel)) throw new Error('未知的工作台 IPC 通道')
+}
 
 type IpcRendererInvokeReturnType<Channel extends keyof IpcChannels> =
   ReturnType<IpcChannels[Channel]> extends Promise<infer _U>
@@ -11,6 +22,7 @@ const ipcRendererApi: ElectronAPI['ipcRenderer'] = {
     channel: Channel,
     listener: (...args: Parameters<IpcChannels[Channel]>) => void,
   ): () => void {
+    assertAppChannel(channel)
     const subscription = (_event: IpcRendererEvent, ...args: Parameters<IpcChannels[Channel]>) =>
       listener(...args)
 
@@ -24,14 +36,16 @@ const ipcRendererApi: ElectronAPI['ipcRenderer'] = {
     channel: Channel,
     ...args: Parameters<IpcChannels[Channel]>
   ): void => {
-    ipcRenderer.send(channel as string, ...args) // <--- 也在这里加上断言
+    assertAppChannel(channel)
+    ipcRenderer.send(channel, ...args)
   },
 
   invoke: <Channel extends keyof IpcChannels>(
     channel: Channel,
     ...args: Parameters<IpcChannels[Channel]>
   ): IpcRendererInvokeReturnType<Channel> => {
-    return ipcRenderer.invoke(channel as string, ...args) as IpcRendererInvokeReturnType<Channel>
+    assertAppChannel(channel)
+    return ipcRenderer.invoke(channel, ...args) as IpcRendererInvokeReturnType<Channel>
   },
 }
 
@@ -128,7 +142,7 @@ const { appendLoading, removeLoading } = useLoading()
 domReady().then(appendLoading)
 
 window.onmessage = ev => {
-  ev.data.payload === 'removeLoading' && removeLoading()
+  ev.source === window && ev.data?.payload === 'removeLoading' && removeLoading()
 }
 
 setTimeout(removeLoading, 4999)

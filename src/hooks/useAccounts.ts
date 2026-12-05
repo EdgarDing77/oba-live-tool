@@ -11,9 +11,10 @@ interface Account {
 interface AccountsStore {
   accounts: Account[]
   currentAccountId: string
-  addAccount: (name: string) => void
+  roomPages: Record<string, string>
+  addAccount: (name: string) => string
   removeAccount: (id: string) => void
-  switchAccount: (id: string) => void
+  openRoomPage: (id: string, page: string) => void
   getCurrentAccount: () => Account | undefined
   updateAccountName: (id: string, name: string) => void
 }
@@ -23,16 +24,18 @@ export const useAccounts = create<AccountsStore>()(
     immer((set, get) => ({
       accounts: [{ id: 'default', name: '默认账号' }],
       currentAccountId: 'default',
+      roomPages: {},
 
       addAccount: (name: string) => {
+        const newId = crypto.randomUUID()
         set(state => {
-          const newId = crypto.randomUUID()
           state.accounts.push({
             id: newId,
             name,
           })
           eventEmitter.emit(EVENTS.ACCOUNT_ADDED, newId, name)
         })
+        return newId
       },
 
       removeAccount: (id: string) => {
@@ -40,6 +43,7 @@ export const useAccounts = create<AccountsStore>()(
           if (id === 'default') {
             return
           }
+          delete state.roomPages[id]
           state.accounts = state.accounts.filter(acc => acc.id !== id)
           if (state.currentAccountId === id) {
             state.currentAccountId = 'default'
@@ -48,10 +52,12 @@ export const useAccounts = create<AccountsStore>()(
         })
       },
 
-      switchAccount: (id: string) => {
+      openRoomPage: (id, page) => {
+        const { currentAccountId, roomPages } = get()
+        if (currentAccountId === id && roomPages[id] === page) return
         set(state => {
           state.currentAccountId = id
-          eventEmitter.emit(EVENTS.ACCOUNT_SWITCHED, id)
+          state.roomPages[id] = page
         })
       },
 

@@ -1,6 +1,6 @@
 import { useId } from 'react'
+import { Link } from 'react-router'
 import AIModelInfo from '@/components/ai-chat/AIModelInfo'
-import { APIKeyDialog } from '@/components/ai-chat/APIKeyDialog'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
@@ -64,9 +64,14 @@ export function AIReplySetting() {
             onChange={e => updateAIReplySettings({ prompt: e.target.value })}
             className="min-h-[120px]"
           />
-          <p className="text-xs text-muted-foreground">提示词将指导AI如何回复用户评论</p>
+          <p className="text-xs text-muted-foreground">
+            每个直播间同时生成一条 AI
+            回复。忙碌时最多保留最近三条待回复评论，场次归档仍记录全部收到的评论。
+          </p>
           <div className="flex justify-between items-center space-x-2">
-            <APIKeyDialog type="autoReply" />
+            <Link className="text-sm underline" to="/settings#auto-reply-model">
+              全局回复模型设置
+            </Link>
             <AIModelInfo type="autoReply" />
           </div>
         </div>

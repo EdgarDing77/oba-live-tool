@@ -6,9 +6,11 @@ import type { BrowserSession } from '#/managers/BrowserSessionManager'
 export interface ICommentListener {
   _isCommentListener: true
   startCommentListener(
-    onComment: (comment: LiveMessage) => void,
+    onComment: CommentCallback,
     /** 暂定，control 为中控台互动评论监听， compass 为直播大屏监听 */
     source: CommentListenerConfig['source'],
+    onSession?: (broadcastId: string) => void,
+    onError?: (error: unknown) => void,
   ): void | Promise<void>
   stopCommentListener(): void
   getCommentListenerPage(): Page

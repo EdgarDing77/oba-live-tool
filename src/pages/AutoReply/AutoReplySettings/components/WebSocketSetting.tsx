@@ -33,11 +33,12 @@ export function WebSocketSetting() {
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        启用时，点击「开始监听」按钮后将同步启动本地 WebSocket
-        服务端，当有新的评论信息时会同步向客户端发送 JSON 格式的信息。
+        开始监听后，仅向本机客户端广播这个直播间的评论。多个直播间同时使用时，请分别设置不同的端口。
         <br />
         可以通过 WebSocket 客户端连接
-        <span className="border p-0.5 px-1 rounded-md mx-1">ws://localhost:{config.ws?.port}</span>
+        <span className="border p-0.5 px-1 rounded-md mx-1">
+          ws://127.0.0.1:{config.ws?.port ?? 12354}
+        </span>
       </p>
     </div>
   )

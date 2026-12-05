@@ -8,6 +8,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { EVENTS, eventEmitter } from '@/utils/events'
 import { useAccounts } from './useAccounts'
 import { useOSPlatform } from './useOSPlatform'
+import { useToast } from './useToast'
 
 // 快捷键映射类型定义
 export interface ShortcutMapping {
@@ -212,46 +213,45 @@ export const useAutoPopUpActions = () => {
   )
 }
 
-// 添加快捷键监听 hook
+export function useGlobalPopupShortcuts(accountId: string) {
+  const shortcuts = useAutoPopUpStore(s => {
+    const room = s.contexts[accountId]
+    return room?.isRunning && room.isGlobalShortcut ? room.shortcuts : undefined
+  })
+  const { toast } = useToast()
+
+  useEffect(() => {
+    if (!shortcuts?.length) return
+    let active = true
+    const mapped = shortcuts.map(sc => ({
+      accelerator: [sc.ctrl && 'CommandOrControl', sc.alt && 'Alt', sc.shift && 'Shift', sc.key]
+        .filter(Boolean)
+        .join('+'),
+      goodsIds: sc.goodsIds,
+    }))
+    const name = useAccounts.getState().accounts.find(a => a.id === accountId)?.name ?? '直播间'
+    window.ipcRenderer
+      .invoke(IPC_CHANNELS.tasks.autoPopUp.registerShortcuts, accountId, mapped)
+      .then(conflicts => {
+        if (active && conflicts.length)
+          toast.error(`${name} 无法注册快捷键 ${conflicts.join('、')}`)
+      })
+      .catch(() => {
+        if (active) toast.error(`${name} 注册快捷键失败`)
+      })
+    return () => {
+      active = false
+      void window.ipcRenderer.invoke(IPC_CHANNELS.tasks.autoPopUp.unregisterShortcuts, accountId)
+    }
+  }, [shortcuts, accountId, toast])
+}
+
 export const useShortcutListener = () => {
   const shortcuts = useCurrentAutoPopUp(context => context.shortcuts)
   const isRunning = useCurrentAutoPopUp(context => context.isRunning)
   const isGlobalShortcut = useCurrentAutoPopUp(ctx => ctx.isGlobalShortcut)
   const platform = useOSPlatform()
   const accountId = useAccounts(s => s.currentAccountId)
-
-  // 全局的
-  useEffect(() => {
-    if (!isGlobalShortcut) return
-    if (!isRunning) return
-    if (!shortcuts || shortcuts.length === 0) return
-
-    const mappedShortcuts = shortcuts.map(sc => {
-      const accelerator = [
-        sc.ctrl && 'CommandOrControl',
-        sc.alt && 'Alt',
-        sc.shift && 'Shift',
-        sc.key,
-      ]
-        .filter(Boolean)
-        .join('+')
-
-      return {
-        accelerator,
-        goodsIds: sc.goodsIds,
-      }
-    })
-
-    window.ipcRenderer.invoke(
-      IPC_CHANNELS.tasks.autoPopUp.registerShortcuts,
-      accountId,
-      mappedShortcuts,
-    )
-
-    return () => {
-      window.ipcRenderer.invoke(IPC_CHANNELS.tasks.autoPopUp.unregisterShortcuts)
-    }
-  }, [isGlobalShortcut, shortcuts, isRunning, accountId])
 
   const throttledKeydown = useThrottleFn(
     (e: KeyboardEvent, shortcuts: ShortcutMapping[]) => {
@@ -267,6 +267,7 @@ export const useShortcutListener = () => {
       ) {
         window.ipcRenderer.invoke(IPC_CHANNELS.tasks.autoPopUp.updateConfig, accountId, {
           goodsIds: shortcut.goodsIds,
+          goodsItems: [],
         })
       }
     },

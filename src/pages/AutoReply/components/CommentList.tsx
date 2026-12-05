@@ -1,7 +1,8 @@
 import { motion } from 'framer-motion'
 import { Download, FolderOpen, Pause, Play, RefreshCcw } from 'lucide-react'
-import { memo, useId, useMemo, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
+import { abilities } from '@/abilities'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -137,16 +138,40 @@ export default function CommentList({
 }: {
   highlight: string | null
 }) {
-  const { comments, isListening, setIsListening } = useAutoReply()
+  const { comments, isListening, setIsListening, session } = useAutoReply()
   const { config } = useAutoReplyConfig()
   const isConnected = useCurrentLiveControl(context => context.isConnected)
   const { toast } = useToast()
   const [hideHost, setHideHost] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
-  const { currentAccountId } = useAccounts()
+  const currentAccountId = useAccounts(s => s.currentAccountId)
+  const platform = useCurrentLiveControl(ctx => ctx.platform)
+  const [history, setHistory] = useState<ExportFileInfo[]>([])
+  const [selection, setSelection] = useState('')
+  const roomHistory = history.filter(
+    item => item.accountId === currentAccountId && item.id !== session?.id,
+  )
+  const selected = roomHistory.find(item => item.id === selection) ?? session ?? roomHistory[0]
+  const activeSessionId = session?.id
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 切换场次或停止写入后需要重新读取归档目录。
+  useEffect(() => {
+    let disposed = false
+    window.ipcRenderer
+      .invoke(IPC_CHANNELS.commentExport.listFiles, currentAccountId)
+      .then(files => {
+        if (!disposed) setHistory(files)
+      })
+      .catch(() => {
+        if (!disposed) setHistory([])
+      })
+    return () => {
+      disposed = true
+    }
+  }, [currentAccountId, isListening, activeSessionId])
 
   // 手动启动监听评论
-  const startListening = async () => {
+  const startListening = async (resumeSessionId?: string) => {
     if (isConnected !== 'connected') {
       toast.error('请先连接直播间')
       return
@@ -158,12 +183,16 @@ export default function CommentList({
         IPC_CHANNELS.tasks.autoReply.startCommentListener,
         currentAccountId,
         {
-          source: config.entry,
+          source: abilities[platform].autoReply?.source.includes(config.entry)
+            ? config.entry
+            : (abilities[platform].autoReply?.source[0] ?? config.entry),
+          resumeSessionId,
           ws: config.ws?.enable ? { port: config.ws.port } : undefined,
           dataExport: config.dataExport?.enable ? { enable: true } : undefined,
         },
       )
       if (!result) throw new Error('监听评论失败')
+      setSelection('')
       toast.success('监听评论成功')
       setIsListening('listening')
     } catch (_error) {
@@ -188,10 +217,14 @@ export default function CommentList({
 
   // 导出实时数据为 CSV
   const exportCsv = async () => {
-    if (isExporting) return
+    if (!selected || isExporting) return
     setIsExporting(true)
     try {
-      const result = await window.ipcRenderer.invoke(IPC_CHANNELS.commentExport.exportCsv)
+      const result = await window.ipcRenderer.invoke(
+        IPC_CHANNELS.commentExport.exportCsv,
+        currentAccountId,
+        { id: selected.id, platform: selected.platform },
+      )
       if (!result?.ok) {
         toast.error(result?.error || '导出失败')
         return
@@ -210,7 +243,7 @@ export default function CommentList({
 
   const openExportFolder = async () => {
     try {
-      await window.ipcRenderer.invoke(IPC_CHANNELS.commentExport.openFolder)
+      await window.ipcRenderer.invoke(IPC_CHANNELS.commentExport.openFolder, currentAccountId)
     } catch (_error) {
       toast.error('打开导出目录失败')
     }
@@ -229,10 +262,19 @@ export default function CommentList({
 
   return (
     <Card className="shadow-sm">
-      <CardHeader className="pb-3 relative">
+      <CardHeader className="pb-3">
         <CardTitle>评论列表</CardTitle>
-        <CardDescription>实时显示直播间的评论内容</CardDescription>
-        <div className="flex items-center space-x-2 absolute right-4 top-4">
+        <CardDescription>
+          {session
+            ? `${new Date(session.startedAt).toLocaleString()} · ${session.broadcastId ? `平台场次 ${session.broadcastId}` : '手动场次'}`
+            : '尚未开启本场监听'}
+        </CardDescription>
+        {!session?.broadcastId && (
+          <p className="text-xs text-muted-foreground">
+            平台未提供场次号时，请在下播时停止监听。下次开播点「开始新场」，同场断线可续接所选手动场次。
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
           {isListening === 'listening' ? (
             <Button
               variant="outline"
@@ -247,7 +289,7 @@ export default function CommentList({
             <Button
               variant="outline"
               size="sm"
-              onClick={startListening}
+              onClick={() => startListening()}
               className="flex items-center gap-1"
               title={
                 isListening === 'waiting' || isConnected !== 'connected'
@@ -261,7 +303,7 @@ export default function CommentList({
               ) : (
                 <>
                   <Play className="h-4 w-4" />
-                  开始监听
+                  开始新场
                 </>
               )}
             </Button>
@@ -270,7 +312,7 @@ export default function CommentList({
           {isConnected === 'connected' && (
             <>
               {isListening === 'error' && (
-                <Button variant="ghost" size="icon" onClick={startListening} title="重试">
+                <Button variant="ghost" size="icon" onClick={() => startListening()} title="重试">
                   <RefreshCcw className="h-4 w-4" />
                 </Button>
               )}
@@ -283,13 +325,54 @@ export default function CommentList({
               )}
             </>
           )}
-
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-sm flex items-center gap-2">
+            导出场次
+            <select
+              aria-label="导出场次"
+              className="max-w-64 rounded border px-1 py-1"
+              value={selected?.id ?? ''}
+              onChange={e => setSelection(e.target.value)}
+            >
+              {!selected && <option value="">暂无场次</option>}
+              {session && (
+                <option value={session.id}>
+                  最近监听 · {new Date(session.startedAt).toLocaleString()}
+                </option>
+              )}
+              {roomHistory.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.platform} · {new Date(item.startedAt).toLocaleString()} ·{' '}
+                  {item.unconfirmed ? '场号确认前片段' : (item.broadcastId ?? item.id.slice(0, 8))}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected &&
+            !selected.broadcastId &&
+            !selected.unconfirmed &&
+            isListening !== 'listening' && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isButtonDisabled}
+                onClick={() => startListening(selected.id)}
+              >
+                续接所选场次
+              </Button>
+            )}
+          {selected?.unconfirmed && (
+            <p className="text-xs text-muted-foreground">
+              这些评论到达时平台尚未返回场次号，已单独保留。
+            </p>
+          )}
           <Button
             variant="ghost"
             size="icon"
             onClick={exportCsv}
-            disabled={isExporting}
-            title="导出实时数据为 CSV"
+            disabled={isExporting || !selected}
+            title="导出所选场次 CSV"
           >
             <Download className="h-4 w-4" />
           </Button>
@@ -304,7 +387,7 @@ export default function CommentList({
           <div className="py-2 space-y-0.5">
             {filteredComments.length === 0 ? (
               <div className="flex items-center justify-center h-20 text-muted-foreground">
-                {isListening === 'listening' ? '暂无评论数据' : '请点击"开始监听"按钮开始接收评论'}
+                {isListening === 'listening' ? '暂无评论数据' : '点击「开始新场」开始接收评论'}
               </div>
             ) : (
               filteredComments.map(comment => (

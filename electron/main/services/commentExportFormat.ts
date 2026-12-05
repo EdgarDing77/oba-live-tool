@@ -9,6 +9,9 @@ export const CSV_CORE_COLUMNS = [
   'time',
   'time_text',
   'platform',
+  'account_id',
+  'session_id',
+  'broadcast_id',
   'account_name',
   'source',
   'msg_type',
@@ -40,6 +43,15 @@ export function csvCell(value: unknown): string {
     text = JSON.stringify(value)
   } else {
     text = String(value)
+  }
+  // 观众输入可能在电子表格中被当作公式。保留原始 NDJSON，只保护 CSV 文本单元格。
+  if (
+    typeof value === 'string' &&
+    (text.charCodeAt(0) < 32 ||
+      text.trimStart().charCodeAt(0) < 32 ||
+      /^[=+@-]/.test(text.trimStart()))
+  ) {
+    text = `'${text}`
   }
   // 含分隔符/引号/换行时需要整体包在引号里，内部引号翻倍
   if (/[",\n\r]/.test(text)) {

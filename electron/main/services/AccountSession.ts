@@ -1,9 +1,9 @@
 import { Result } from '@praha/byethrow'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { TaskNotSupportedError } from '#/errors/AppError'
-import { emitter } from '#/event/eventBus'
 import { createLogger } from '#/logger'
 import {
+  type BrowserConfig,
   type BrowserSession,
   browserManager,
   type StorageState,
@@ -19,128 +19,153 @@ import {
 } from '#/platforms/IPlatform'
 import { createAutoCommentTask } from '#/tasks/AutoCommentTask'
 import { createAutoPopupTask } from '#/tasks/AutoPopupTask'
-import { createCommentListenerTask } from '#/tasks/CommentListenerTask'
+import {
+  createCommentListenerTask,
+  getCurrentCommentSession,
+  isCurrentCommentSession,
+} from '#/tasks/CommentListenerTask'
 import type { ITask } from '#/tasks/ITask'
 import { createPinCommentTask } from '#/tasks/PinCommentTask'
+import { RoomTasks } from '#/tasks/RoomTasks'
 import { createSendBatchMessageTask } from '#/tasks/SendBatchMessageTask'
 import windowManager from '#/windowManager'
 
 export class AccountSession {
   private platform: IPlatform
   private browserSession: BrowserSession | null = null
-  private activeTasks: Map<LiveControlTask['type'], ITask> = new Map()
+  private tasks = new RoomTasks(task => {
+    if (
+      task.type === 'send-batch-messages' &&
+      task.config.sessionId &&
+      !isCurrentCommentSession(this.account.id, task.config.sessionId)
+    ) {
+      return Result.fail(new Error('评论场次已结束'))
+    }
+    return makeTask(task, this.platform, this.account, this.logger)
+  })
+  private sendingRedPacket = false
+  private accountName: string | null = null
+  private connection?: Promise<void>
+  private closed = false
+  isReady = false
 
   constructor(
-    platformName: LiveControlPlatform,
+    readonly platformName: LiveControlPlatform,
     private account: Account,
+    private onPageClosed: () => void,
     private logger = createLogger(`@${account.name}`),
   ) {
     this.platform = new platformFactory[platformName]()
   }
 
-  async connect(config: { headless?: boolean; storageState?: string }) {
-    let storageState: StorageState
+  connect(config: BrowserConfig) {
+    this.connection ??= this.open(config)
+    return this.connection
+  }
+
+  private ensureOpen() {
+    if (this.closed) throw new Error('连接已取消')
+  }
+
+  private async openBrowser(headless: boolean, chromePath?: string, storageState?: StorageState) {
+    this.ensureOpen()
+    const session = await browserManager.createSession(headless, storageState, chromePath)
+    if (this.closed) {
+      await session.close()
+      throw new Error('连接已取消')
+    }
+    this.browserSession = session
+    return session
+  }
+
+  private async open(config: BrowserConfig) {
+    const { chromePath, headless = true } = config
+    let initialState: StorageState
     if (config.storageState) {
-      this.logger.info('检测到已保存登录状态')
-      storageState = JSON.parse(config.storageState)
+      const saved = JSON.parse(config.storageState)
+      if (!Array.isArray(saved?.cookies) || !Array.isArray(saved?.origins)) {
+        throw new Error('直播间登录状态格式无效，请清除该房间的登录状态后重试')
+      }
+      initialState = { cookies: saved.cookies, origins: saved.origins }
+    }
+    let session = await this.openBrowser(headless, chromePath, initialState)
+    if (!(await this.platform.connect(session))) {
+      this.ensureOpen()
+      if (headless) {
+        await session.close()
+        this.logger.info('请在打开的浏览器中登录')
+        session = await this.openBrowser(false, chromePath)
+      }
+      await this.platform.login(session)
+      if (headless) {
+        const state = await session.context.storageState()
+        await session.close()
+        session = await this.openBrowser(true, chromePath, state)
+      }
+      if (!(await this.platform.connect(session))) throw new Error('登录后未能进入直播控制台')
     }
 
-    this.browserSession = await browserManager.createSession(config.headless, storageState)
-
-    await this.ensureAuthenticated(this.browserSession, config.headless)
-
-    const state = JSON.stringify(await this.browserSession.context.storageState())
-
-    // 登录成功之后马上先保存一次登录状态，确保后续发生意外后不用重新登录
+    const state = JSON.stringify(await session.context.storageState())
+    this.ensureOpen()
+    if (session.page.isClosed()) throw new Error('控制台页面已关闭')
     windowManager.send(IPC_CHANNELS.chrome.saveState, this.account.id, state)
-
-    // 此时可以确保正在中控台页面，获取用户名
-    // 获取用户名不应该和连接中控台的行为冲突
+    session.page.once('close', this.onPageClosed)
+    this.isReady = true
+    windowManager.send(IPC_CHANNELS.tasks.liveControl.connectedEvent, this.account.id)
     this.platform
-      .getAccountName(this.browserSession)
+      .getAccountName(session)
       .then(accountName => {
-        windowManager.send(IPC_CHANNELS.tasks.liveControl.notifyAccountName, {
-          ok: true,
-          accountId: this.account.id,
-          accountName,
-        })
+        if (this.isReady) {
+          this.accountName = accountName
+          windowManager.send(IPC_CHANNELS.tasks.liveControl.notifyAccountName, {
+            ok: true,
+            accountId: this.account.id,
+            accountName,
+          })
+        }
       })
       .catch(error => {
-        this.logger.error('获取用户名失败：', error)
-        windowManager.send(IPC_CHANNELS.tasks.liveControl.notifyAccountName, {
-          ok: false,
-        })
+        if (this.isReady) this.logger.error('获取用户名失败：', error)
       })
-
-    // 浏览器被外部主动关闭时，程序自动断开所有操作
-    // 不用 browserContext close 或 browser disconnected 的原因：
-    // Windows 手动关闭浏览器时（点击右上角的x或标签页的x）无法触发相应事件
-    // 只会触发 page close，所以没办法
-    this.browserSession.page.on('close', () => {
-      emitter.emit('page-closed', { accountId: this.account.id })
-    })
     this.logger.success('成功与中控台建立连接')
   }
 
-  disconnect() {
-    this.logger.warn('与中控台断开连接')
-    // 通过程序关闭浏览器（并非多余的操作，因为 MacOS 的 context 关闭时不会关闭浏览器进程）
-    this.browserSession?.browser.close().catch(e => this.logger.error('无法关闭浏览器：', e))
-    // 关闭所有正在进行的任务
-    Array.from(this.activeTasks.values()).forEach(task => {
-      task.stop()
-    })
-    this.activeTasks.clear()
-    // 通知渲染层
-    windowManager.send(IPC_CHANNELS.tasks.liveControl.disconnectedEvent, this.account.id)
+  snapshot(): RoomRuntimeSnapshot {
+    return {
+      accountId: this.account.id,
+      platform: this.platformName,
+      status: this.isReady ? 'connected' : 'connecting',
+      accountName: this.accountName,
+      tasks: this.tasks.activeTypes(),
+      commentSession: getCurrentCommentSession(this.account.id),
+    }
   }
 
-  private async ensureAuthenticated(session: BrowserSession, headless = true) {
-    this.browserSession = session
-    const isConnected = await this.platform.connect(this.browserSession)
-    // 未登录，需要等待登录
-    if (!isConnected) {
-      // 无头模式，需要先关闭原先的无头模式，启用有头模式给用户登录
-      if (headless) {
-        await this.browserSession.browser.close()
-        this.logger.info('需要登录，请在打开的浏览器中登录')
-        this.browserSession = await browserManager.createSession(false)
-      }
-      // 等待登录
-      await this.platform.login(this.browserSession)
-      // 保存登录状态
-      const storageState = await this.browserSession.context.storageState()
-      // 无头模式，需要先关闭当前的有头模式，重新打开无头模式
-      if (headless) {
-        await this.browserSession.browser.close()
-        this.logger.info('登录成功，浏览器将继续以无头模式运行')
-        this.browserSession = await browserManager.createSession(headless, storageState)
-      }
-      await this.ensureAuthenticated(this.browserSession, headless)
+  async disconnect() {
+    if (this.closed) return
+    this.closed = true
+    this.isReady = false
+    const session = this.browserSession
+    session?.page.off('close', this.onPageClosed)
+    this.tasks.close()
+    windowManager.send(IPC_CHANNELS.tasks.liveControl.disconnectedEvent, this.account.id)
+    try {
+      await session?.close()
+    } catch (error) {
+      this.logger.error('无法关闭直播间浏览器上下文：', error)
     }
+    // 正在创建的上下文会在 openBrowser 中检查 closed 并释放自己。
+    await this.connection?.catch(() => {})
+    this.browserSession = null
   }
 
   public async startTask(task: LiveControlTask): Result.ResultAsync<void, Error> {
-    const newTask = makeTask(task, this.platform, this.account, this.logger)
-    if (Result.isFailure(newTask)) {
-      return newTask
-    }
-    // 任务停止时从任务列表中移除
-    newTask.value.addStopListener(() => {
-      this.activeTasks.delete(task.type)
-    })
-    await newTask.value.start()
-    this.activeTasks.set(task.type, newTask.value)
-    return Result.succeed()
+    if (!this.isReady) return Result.fail(new Error('直播间尚未连接'))
+    return this.tasks.start(task)
   }
 
-  public stopTask(taskType: LiveControlTask['type']) {
-    const task = this.activeTasks.get(taskType)
-    if (task) {
-      task.stop()
-    } else {
-      this.logger.warn('无法停止任务：未找到正在运行中的任务')
-    }
+  public stopTask(type: LiveControlTask['type']) {
+    this.tasks.stop(type)
   }
 
   public async sendRedPacket(duration: string): Result.ResultAsync<void, Error> {
@@ -152,18 +177,20 @@ export class AccountSession {
         }),
       )
     }
-    return this.platform.sendRedPacket(duration)
+    if (this.sendingRedPacket) return Result.fail(new Error('本直播间正在发放红包'))
+    this.sendingRedPacket = true
+    try {
+      return await this.platform.sendRedPacket(duration)
+    } finally {
+      this.sendingRedPacket = false
+    }
   }
 
   public updateTaskConfig<T extends LiveControlTask>(
     type: T['type'],
     config: Partial<T['config']>,
   ): Result.Result<void, Error> {
-    const task = this.activeTasks.get(type)
-    if (task?.updateConfig) {
-      return task.updateConfig(config)
-    }
-    return Result.fail(new TaskNotSupportedError({ taskName: `update-${type}` }))
+    return this.tasks.update(type, config)
   }
 }
 
@@ -186,7 +213,12 @@ function makeTask<T extends LiveControlTask>(
     return createCommentListenerTask(platform, task.config, account, logger, platform.platformName)
   }
   if (task.type === 'pin-comment' && isPinComment(platform)) {
-    return createPinCommentTask(platform, task.config.comment, account.id, logger)
+    return createPinCommentTask(
+      platform,
+      task.config,
+      id => isCurrentCommentSession(account.id, id),
+      logger,
+    )
   }
   return Result.fail(
     new TaskNotSupportedError({

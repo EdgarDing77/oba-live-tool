@@ -4,14 +4,14 @@ import { typedIpcMainHandle } from '#/utils'
 
 function setupIpcHandlers() {
   // 列出导出目录下的数据文件
-  typedIpcMainHandle(IPC_CHANNELS.commentExport.listFiles, async () => {
-    return await commentExportService.listFiles()
+  typedIpcMainHandle(IPC_CHANNELS.commentExport.listFiles, async (_, accountId) => {
+    return await commentExportService.listFiles(accountId)
   })
 
-  // 导出 CSV。不传 accountId 时导出全部账号的数据
-  typedIpcMainHandle(IPC_CHANNELS.commentExport.exportCsv, async (_, accountId?: string) => {
+  // 只读取指定直播间选中的场次
+  typedIpcMainHandle(IPC_CHANNELS.commentExport.exportCsv, async (_, accountId, session) => {
     try {
-      const { filePath, fileName, count } = await commentExportService.exportCsv(accountId)
+      const { filePath, fileName, count } = await commentExportService.exportCsv(accountId, session)
       return { ok: true, filePath, fileName, count }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -20,8 +20,8 @@ function setupIpcHandlers() {
   })
 
   // 在文件管理器中打开导出目录
-  typedIpcMainHandle(IPC_CHANNELS.commentExport.openFolder, async () => {
-    return await commentExportService.openFolder()
+  typedIpcMainHandle(IPC_CHANNELS.commentExport.openFolder, async (_, accountId) => {
+    return await commentExportService.openFolder(accountId)
   })
 }
 

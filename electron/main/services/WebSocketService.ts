@@ -1,67 +1,77 @@
-import { WebSocketServer } from 'ws'
+import type { IncomingMessage } from 'node:http'
+import { WebSocket, WebSocketServer } from 'ws'
 import { createLogger } from '#/logger'
 
 const DEFAULT_PORT = 12354
+const MAX_BUFFERED_BYTES = 1024 * 1024
+
+function isLocalOrigin(origin?: string) {
+  if (origin === undefined) return true // 桌面采集客户端通常不发送 Origin
+  try {
+    const url = new URL(origin)
+    return (
+      ['http:', 'https:'].includes(url.protocol) &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    )
+  } catch {
+    return false
+  }
+}
 
 export class WebSocketService {
   private wss: WebSocketServer | null = null
-  private logger: ReturnType<typeof createLogger>
+  private starting?: Promise<void>
+  private readonly logger = createLogger('WebSocket服务')
 
-  constructor() {
-    this.logger = createLogger('WebSocket服务')
-  }
-
-  start(port: number) {
-    return new Promise<void>((resolve, reject) => {
-      let _port = port
-      if (!port || Number.isNaN(port) || port < 0 || !Number.isInteger(port)) {
-        _port = DEFAULT_PORT
-      }
-      if (this.wss) {
-        this.logger.warn('WebSocket服务已在运行')
-        return resolve()
-      }
-      const server = new WebSocketServer({ port: _port })
-
-      const startErrorHandler = (err: Error) => {
-        this.logger.error('WebSocket服务启动失败', err)
-        this.wss = null
-        server.close()
-        reject(err)
-      }
-      // 如果端口被占用会报错
-      server.once('error', startErrorHandler)
+  start(port = DEFAULT_PORT) {
+    if (this.starting) return this.starting
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return Promise.reject(new Error('无效的 WebSocket 端口'))
+    }
+    const server = new WebSocketServer({
+      host: '127.0.0.1',
+      port,
+      perMessageDeflate: false,
+      maxPayload: 16 * 1024,
+      verifyClient: ({ req }: { req: IncomingMessage }) => isLocalOrigin(req.headers.origin),
+    })
+    this.wss = server
+    this.starting = new Promise<void>((resolve, reject) => {
       server.once('listening', () => {
-        this.logger.success(`WebSocket服务已启动，端口: ${_port}`)
-        server.off('error', startErrorHandler)
+        this.logger.success(`评论广播已启动，地址 127.0.0.1:${port}`)
         resolve()
       })
-      server.on('connection', ws => {
-        this.logger.info('客户端已连接')
-        ws.on('close', () => {
-          this.logger.info('客户端已断开')
-        })
+      server.on('error', err => {
+        this.logger.error(`评论广播端口 ${port} 出错，请为每个直播间设置独立端口`, err)
+        if (this.wss === server) this.stop()
+        reject(err)
       })
-      this.wss = server
+      server.once('close', () => reject(new Error('WebSocket 服务已关闭')))
     })
+    server.on('connection', socket => {
+      socket.on('error', err => this.logger.warn('评论广播客户端连接出错', err))
+    })
+    return this.starting
   }
 
   broadcast<T>(data: T) {
-    if (!this.wss) return
-
+    const clients = this.wss?.clients
+    if (!clients?.size) return
     const message = JSON.stringify(data)
-    for (const client of this.wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(message)
-      }
+    for (const client of clients) {
+      if (client.readyState !== WebSocket.OPEN) continue
+      if (client.bufferedAmount > MAX_BUFFERED_BYTES) client.terminate()
+      else client.send(message)
     }
   }
 
   stop(reason?: unknown) {
-    if (this.wss) {
-      this.wss.close()
-      this.wss = null
-      this.logger.info('WebSocket服务已停止', reason)
-    }
+    const server = this.wss
+    if (!server) return
+    this.wss = null
+    this.starting = undefined
+    for (const client of server.clients) client.terminate()
+    server.close()
+    this.logger.info('WebSocket 服务已停止', reason)
   }
 }

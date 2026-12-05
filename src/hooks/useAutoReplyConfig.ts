@@ -113,7 +113,7 @@ const createDefaultConfig = (): AutoReplyConfig => {
       port: 12354,
     },
     dataExport: {
-      enable: false,
+      enable: true,
     },
   }
 }
@@ -167,13 +167,23 @@ export const useAutoReplyConfigStore = create<AutoReplyConfigStore>()(
   ),
 )
 
+const defaults = createDefaultConfig()
+const resolved = new WeakMap<AutoReplyConfig, AutoReplyConfig>()
+
+export function getRoomReplyConfig(accountId: string) {
+  const saved = useAutoReplyConfigStore.getState().contexts[accountId]?.config
+  if (!saved) return defaults
+  const cached = resolved.get(saved)
+  if (cached) return cached
+  const config = mergeWithoutArray(defaults, saved)
+  resolved.set(saved, config)
+  return config
+}
+
 export const useAutoReplyConfig = () => {
   const store = useAutoReplyConfigStore()
   const currentAccountId = useAccounts(ctx => ctx.currentAccountId)
-  const config = mergeWithoutArray(
-    createDefaultConfig(),
-    store.contexts[currentAccountId]?.config ?? {},
-  )
+  const config = getRoomReplyConfig(currentAccountId)
 
   return {
     config,

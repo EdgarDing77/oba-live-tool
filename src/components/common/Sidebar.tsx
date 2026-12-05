@@ -1,10 +1,12 @@
 import { NavLink } from 'react-router'
-import { abilities, autoReplyPlatforms } from '@/abilities'
+import { autoReplyPlatforms } from '@/abilities'
+import { useAccounts } from '@/hooks/useAccounts'
 import { useCurrentAutoMessage } from '@/hooks/useAutoMessage'
 import { useCurrentAutoPopUp } from '@/hooks/useAutoPopUp'
-import { useAutoReply } from '@/hooks/useAutoReply'
+import { useAutoReplyStore } from '@/hooks/useAutoReply'
 import { useCurrentLiveControl } from '@/hooks/useLiveControl'
 import { cn } from '@/lib/utils'
+import { roomPath } from '@/router/RoomWorkspace'
 import {
   CarbonBlockStorage,
   CarbonChat,
@@ -15,97 +17,100 @@ import {
   CarbonSettings,
 } from '../icons/carbon'
 
-interface SidebarTab {
-  id: string
+interface SidebarLink {
+  path: string
   name: string
-  isRunning?: boolean
+  running?: boolean
   icon: React.ReactNode
-  platform?: LiveControlPlatform[]
+  end?: boolean
+}
+
+function NavigationGroup({ label, links }: { label: string; links: SidebarLink[] }) {
+  return (
+    <nav aria-label={label} className="space-y-1">
+      <h2 className="px-3 pb-2 text-xs font-medium text-muted-foreground">{label}</h2>
+      {links.map(link => (
+        <NavLink
+          key={link.path}
+          to={link.path}
+          end={link.end}
+          className={({ isActive }) =>
+            cn(
+              'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium',
+              isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
+            )
+          }
+        >
+          <span aria-hidden="true">{link.icon}</span>
+          {link.name}
+          {link.running && (
+            <span className="ml-auto size-2 rounded-full bg-emerald-500">
+              <span className="sr-only">运行中</span>
+            </span>
+          )}
+        </NavLink>
+      ))}
+    </nav>
+  )
 }
 
 export default function Sidebar() {
-  const isAutoMessageRunning = useCurrentAutoMessage(context => context.isRunning)
-  const isAutoPopupRunning = useCurrentAutoPopUp(context => context.isRunning)
-  const { isRunning: isAutoReplyRunning } = useAutoReply()
+  const accountId = useAccounts(s => s.currentAccountId)
   const platform = useCurrentLiveControl(context => context.platform)
-
-  const tabs: SidebarTab[] = [
+  const message = useCurrentAutoMessage(context => context.isRunning)
+  const popup = useCurrentAutoPopUp(context => context.isRunning)
+  const reply = useAutoReplyStore(s => s.contexts[accountId]?.isRunning)
+  const links: SidebarLink[] = [
     {
-      id: '/',
-      name: '打开中控台',
-      icon: <CarbonContentDeliveryNetwork className="w-5 h-5" />,
+      path: roomPath(accountId),
+      name: '直播控制台',
+      icon: <CarbonContentDeliveryNetwork />,
+      end: true,
     },
     {
-      id: '/auto-message',
+      path: roomPath(accountId, 'auto-message'),
       name: '自动发言',
-      isRunning: isAutoMessageRunning,
-      icon: <CarbonChat className="w-5 h-5" />,
+      icon: <CarbonChat />,
+      running: message,
     },
     {
-      id: '/auto-popup',
+      path: roomPath(accountId, 'auto-popup'),
       name: '自动弹窗',
-      isRunning: isAutoPopupRunning,
-      icon: <CarbonBlockStorage className="w-5 h-5" />,
-    },
-    {
-      id: '/auto-reply',
-      name: '自动回复',
-      isRunning: isAutoReplyRunning,
-      icon: <CarbonIbmEventAutomation className="w-5 h-5" />,
-      platform: autoReplyPlatforms,
-    },
-    {
-      id: '/red-packet',
-      name: '一键发红包',
-      icon: <CarbonGift className="w-5 h-5" />,
-      platform: ['douyin', 'buyin'],
-    },
-    {
-      id: '/ai-chat',
-      name: 'AI 助手',
-      icon: <CarbonIbmWatsonTextToSpeech className="w-5 h-5" />,
-    },
-    {
-      id: '/settings',
-      name: '应用设置',
-      icon: <CarbonSettings className="w-5 h-5" />,
+      icon: <CarbonBlockStorage />,
+      running: popup,
     },
   ]
-
-  const filteredTabs = tabs.filter(tab => {
-    if (tab.platform) {
-      return tab.platform.includes(platform)
-    }
-    return true
+  if (autoReplyPlatforms.includes(platform)) {
+    links.push({
+      path: roomPath(accountId, 'auto-reply'),
+      name: '自动回复',
+      icon: <CarbonIbmEventAutomation />,
+      running: reply,
+    })
+  }
+  if (platform === 'douyin' || platform === 'buyin') {
+    links.push({
+      path: roomPath(accountId, 'red-packet'),
+      name: '一键发红包',
+      icon: <CarbonGift />,
+    })
+  }
+  links.push({
+    path: roomPath(accountId, 'settings'),
+    name: '直播间设置',
+    icon: <CarbonSettings />,
   })
 
   return (
-    <aside className="w-64 min-w-[256px] bg-background border-r">
-      <div className="p-6">
-        <h2 className="text-lg font-semibold mb-6">功能列表</h2>
-        <nav className="space-y-2">
-          {filteredTabs.map(tab => (
-            <NavLink
-              key={tab.id}
-              to={tab.id}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg transition-all relative',
-                  isActive
-                    ? 'bg-primary/10 text-primary shadow-xs'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )
-              }
-            >
-              {tab.icon}
-              {tab.name}
-              {tab.isRunning && (
-                <span className="absolute right-3 w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              )}
-            </NavLink>
-          ))}
-        </nav>
-      </div>
+    <aside className="w-44 shrink-0 space-y-6 overflow-y-auto border-r bg-background px-3 py-5 [&_svg]:size-5">
+      <NavigationGroup label="直播间功能" links={links} />
+      <NavigationGroup
+        label="全局功能"
+        links={[
+          { path: '/ai-chat', name: 'AI 助手', icon: <CarbonIbmWatsonTextToSpeech /> },
+          { path: '/settings', name: '全局设置', icon: <CarbonSettings /> },
+        ]}
+      />
     </aside>
   )
 }

@@ -42,7 +42,12 @@ export default function AutoReplySettings() {
     <div className="container py-8 space-y-4">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" onClick={() => navigate(-1)} title="返回">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => navigate('../auto-reply')}
+            title="返回"
+          >
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <h1 className="text-2xl font-bold">自动回复设置</h1>
@@ -90,7 +95,7 @@ export default function AutoReplySettings() {
         <CardFooter className="flex justify-between">
           <p className="text-xs text-muted-foreground">设置会自动保存</p>
           <div className="flex space-x-2">
-            <Button variant="outline" onClick={() => navigate(-1)}>
+            <Button variant="outline" onClick={() => navigate('../auto-reply')}>
               返回
             </Button>
           </div>

@@ -16,7 +16,7 @@ function setupIpcHandlers() {
       Result.andThen(session => session.sendRedPacket(duration)),
       Result.inspect(() => logger.success('一键发红包执行成功')),
       Result.inspectError(error => logger.error('一键发红包执行失败：', error)),
-      r => r.then(Result.isSuccess),
+      async result => Result.isSuccess(await result),
     )
   })
 }

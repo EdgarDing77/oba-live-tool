@@ -8,7 +8,15 @@ import windowManager from '#/windowManager'
 import { createTask } from './BaseTask'
 import { TaskStopReason } from './ITask'
 
-const TASK_NAME = '自动回复'
+const activeSessions = new Map<string, CommentSessionInfo>()
+
+export function getCurrentCommentSession(accountId: string) {
+  return activeSessions.get(accountId) ?? null
+}
+
+export function isCurrentCommentSession(accountId: string, sessionId: string) {
+  return activeSessions.get(accountId)?.id === sessionId
+}
 
 export function createCommentListenerTask(
   platform: ICommentListener,
@@ -17,122 +25,98 @@ export function createCommentListenerTask(
   _logger: ScopedLogger,
   platformName: string,
 ) {
-  const logger = _logger.scope(TASK_NAME)
-  let wsService: WebSocketService | null
-  /** 实时数据落盘开关是否已经生效 */
-  let exportEnabled = false
+  const logger = _logger.scope('自动回复')
+  const scope = { platform: platformName, accountId: account.id }
+  let wsService: WebSocketService | undefined
+  let session: CommentSessionInfo | undefined
+  const retiredBroadcasts = new Set<string>()
+  const recentIds = new Set<string>()
 
-  async function startExport() {
-    exportEnabled = true
-    try {
-      await commentExportService.open({
-        platform: platformName,
-        accountId: account.id,
-        accountName: account.name,
-        source: config.source,
-      })
-    } catch (err) {
-      // 落盘失败不应该影响评论监听本身
-      exportEnabled = false
-      logger.error('启动实时数据落盘失败：', err)
+  function selectSession(broadcastId?: string) {
+    if (session && (!broadcastId || broadcastId === session.broadcastId)) return session
+    const next = commentExportService.select(
+      scope,
+      broadcastId,
+      broadcastId ? undefined : config.resumeSessionId,
+    )
+    if (session) {
+      if (session.broadcastId) retiredBroadcasts.add(session.broadcastId)
+      else if (broadcastId) commentExportService.markUnconfirmed(session)
+      commentExportService.close(session)
     }
+    recentIds.clear()
+    session = next
+    activeSessions.set(account.id, session)
+    windowManager.send(IPC_CHANNELS.tasks.autoReply.sessionChanged, account.id, session)
+    return session
   }
 
-  function stopExport() {
-    if (!exportEnabled) return
-    exportEnabled = false
-    commentExportService.close(account.id)
-  }
-
-  async function execute() {
-    try {
-      if (config.ws) {
-        wsService = new WebSocketService()
-        // WebSocket 服务启动失败不会影响评论监听
-        wsService.start(config.ws.port).catch(err => {
-          wsService?.stop(err)
-          wsService = null
-        })
+  function broadcastMessage(message: LiveMessage, broadcastId?: string) {
+    if (!task.isRunning() || (broadcastId && retiredBroadcasts.has(broadcastId))) return
+    const current = selectSession(broadcastId)
+    if (message.msg_id) {
+      const key = JSON.stringify([message.msg_type, message.msg_id])
+      if (recentIds.has(key)) return
+      recentIds.add(key)
+      if (recentIds.size > 2048) {
+        const oldest = recentIds.values().next().value
+        if (oldest !== undefined) recentIds.delete(oldest)
       }
-      if (config.dataExport?.enable) {
-        await startExport()
-      }
-      await platform.startCommentListener(broadcastMessage, config.source)
-      logger.info('开始监听评论')
-    } catch (err) {
-      // 失败了还要告诉渲染层关闭按钮
-      windowManager.send(IPC_CHANNELS.tasks.autoReply.listenerStopped, account.id)
-      task.stop(TaskStopReason.ERROR, err)
     }
-  }
-
-  function broadcastMessage(message: LiveMessage) {
-    const comment: LiveMessage = {
-      ...message,
-      time: Date.now(),
-    }
+    const comment = { ...message, time: Date.now() }
     windowManager.send(IPC_CHANNELS.tasks.autoReply.showComment, {
       accountId: account.id,
-      comment: comment,
+      sessionId: current.id,
+      comment,
     })
-
-    wsService?.broadcast(comment)
-
-    // 落盘到本地文件，不依赖外部客户端连接
-    if (exportEnabled) {
-      commentExportService.append(account.id, comment)
-    }
-  }
-
-  function updateConfig(cfg: Partial<CommentListenerConfig>) {
-    if (cfg.ws && cfg.ws.port !== config.ws?.port) {
-      config.ws = cfg.ws
-      if (!wsService) {
-        wsService = new WebSocketService()
-      }
-      wsService.stop()
-      wsService.start(config.ws.port).catch(err => {
-        wsService?.stop(err)
-        wsService = null
-      })
-    }
-    if (cfg.source && config.source !== cfg.source) {
-      config.source = cfg.source
-      commentExportService.setSource(account.id, cfg.source)
-      platform.stopCommentListener()
-      platform.startCommentListener(broadcastMessage, cfg.source)
-    }
-    if (cfg.dataExport) {
-      config.dataExport = cfg.dataExport
-      if (cfg.dataExport.enable && !exportEnabled) {
-        startExport()
-      } else if (!cfg.dataExport.enable && exportEnabled) {
-        stopExport()
+    wsService?.broadcast({ ...comment, account_id: account.id, session_id: current.id })
+    if (config.dataExport?.enable) {
+      try {
+        commentExportService.append(current, account.name, config.source, comment, error =>
+          task.stop(TaskStopReason.ERROR, error),
+        )
+      } catch (error) {
+        task.stop(TaskStopReason.ERROR, error)
       }
     }
-    return Result.succeed()
   }
 
   const task = createTask(
-    {
-      taskName: TASK_NAME,
-      logger,
-    },
+    { taskName: '自动回复', logger },
     {
       onStart: async () => {
-        await execute()
+        selectSession()
+        if (config.ws) {
+          const server = new WebSocketService()
+          wsService = server
+          server.start(config.ws.port).catch(error => {
+            server.stop(error)
+            if (wsService === server) wsService = undefined
+          })
+        }
+        await platform.startCommentListener(
+          broadcastMessage,
+          config.source,
+          id => {
+            if (task.isRunning() && !retiredBroadcasts.has(id)) selectSession(id)
+          },
+          error => task.stop(TaskStopReason.ERROR, error),
+        )
+        if (task.isRunning()) logger.info('开始监听评论')
       },
       onStop: () => {
+        if (session) {
+          commentExportService.close(session)
+          if (activeSessions.get(account.id) === session) activeSessions.delete(account.id)
+        }
         platform.stopCommentListener()
         wsService?.stop()
-        wsService = null
-        stopExport()
       },
     },
   )
-
-  return Result.succeed({
-    ...task,
-    updateConfig,
+  task.addStopListener((_, reason, error) => {
+    const detail = reason === TaskStopReason.ERROR ? String(error) : undefined
+    windowManager.send(IPC_CHANNELS.tasks.autoReply.listenerStopped, account.id, detail)
   })
+  return Result.succeed(task)
 }

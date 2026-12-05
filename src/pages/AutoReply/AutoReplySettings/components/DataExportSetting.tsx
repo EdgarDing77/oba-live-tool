@@ -4,6 +4,7 @@ import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { useAccounts } from '@/hooks/useAccounts'
 import { useAutoReplyConfig } from '@/hooks/useAutoReplyConfig'
 import { useToast } from '@/hooks/useToast'
 
@@ -15,6 +16,7 @@ function formatSize(bytes: number): string {
 
 export function DataExportSetting() {
   const { config, updateDataExportConfig } = useAutoReplyConfig()
+  const accountId = useAccounts(s => s.currentAccountId)
   const { toast } = useToast()
   const exportId = useId()
   const [files, setFiles] = useState<ExportFileInfo[]>([])
@@ -23,7 +25,7 @@ export function DataExportSetting() {
   useEffect(() => {
     let cancelled = false
     window.ipcRenderer
-      .invoke(IPC_CHANNELS.commentExport.listFiles)
+      .invoke(IPC_CHANNELS.commentExport.listFiles, accountId)
       .then(result => {
         if (!cancelled) setFiles(result ?? [])
       })
@@ -33,7 +35,7 @@ export function DataExportSetting() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [accountId])
 
   const openExportFolder = async () => {
     try {
@@ -54,22 +56,22 @@ export function DataExportSetting() {
             checked={!!config.dataExport?.enable}
             onCheckedChange={checked => updateDataExportConfig({ enable: checked })}
           />
-          <Label htmlFor={exportId}>导出实时数据</Label>
+          <Label htmlFor={exportId}>保存本直播间的场次记录</Label>
         </div>
         <Button variant="outline" size="sm" onClick={openExportFolder}>
           <FolderOpen className="h-4 w-4" />
-          打开目录
+          打开归档总目录
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        启用时，点击「开始监听」后会把监听到的评论、进店、点赞、下单等实时消息 以 JSON Lines
-        格式写入本地文件，按「平台_账号_日期」分文件存放。
+        下次开始监听后，评论、进店、点赞和订单将按账号、平台和场次保存为 JSON Lines。每场可单独导出
+        CSV。
         <br />
-        数据保存在应用数据目录下的 exports 文件夹，可在「自动回复」页面一键导出成 CSV。
+        旧版按日保存的文件仍可从「打开归档总目录」查看。
         {files.length > 0 && (
           <>
             <br />
-            已记录 {files.length} 个数据文件，共 {formatSize(totalSize)}。
+            已记录 {files.length} 个场次，共 {formatSize(totalSize)}。
           </>
         )}
       </p>

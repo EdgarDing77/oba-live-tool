@@ -1,6 +1,8 @@
 export const IPC_CHANNELS = {
   tasks: {
     liveControl: {
+      snapshot: 'tasks:liveControl:snapshot',
+      connectedEvent: 'tasks:liveControl:connectedEvent',
       connect: 'tasks:liveControl:connect',
       notifyAccountName: 'tasks:liveControl:notifyAccountName',
       disconnect: 'tasks:liveControl:disconnect',
@@ -31,6 +33,7 @@ export const IPC_CHANNELS = {
     autoReply: {
       startCommentListener: 'tasks:autoReply:startCommentListener',
       stopCommentListener: 'tasks:autoReply:stopCommentListener',
+      sessionChanged: 'tasks:autoReply:sessionChanged',
       listenerStopped: 'tasks:autoReply:listenerStopped',
       showComment: 'tasks:autoReply:showComment',
       startAutoReply: 'tasks:autoReply:startAutoReply',

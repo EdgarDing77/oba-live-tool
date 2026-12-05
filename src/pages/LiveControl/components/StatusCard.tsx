@@ -8,7 +8,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { useAccounts } from '@/hooks/useAccounts'
-import { useCurrentChromeConfig, useCurrentChromeConfigActions } from '@/hooks/useChromeConfig'
+import {
+  useChromeConfigStore,
+  useCurrentChromeConfig,
+  useCurrentChromeConfigActions,
+} from '@/hooks/useChromeConfig'
 import { useCurrentLiveControl, useCurrentLiveControlActions } from '@/hooks/useLiveControl'
 import { useToast } from '@/hooks/useToast'
 import PlatformSelect from './PlatformSelect'
@@ -86,7 +90,9 @@ const ConnectToLiveControl = React.memo(() => {
   const { setIsConnected } = useCurrentLiveControlActions()
   const platform = useCurrentLiveControl(context => context.platform)
   const isConnected = useCurrentLiveControl(context => context.isConnected)
-  const chromePath = useCurrentChromeConfig(context => context.path)
+  const roomChromePath = useCurrentChromeConfig(context => context.path)
+  const defaultPath = useChromeConfigStore(s => s.defaultPath)
+  const chromePath = roomChromePath || defaultPath
   const storageState = useCurrentChromeConfig(context => context.storageState)
   let headless = useCurrentChromeConfig(context => context.headless)
   const account = useAccounts(store => store.getCurrentAccount())
@@ -114,7 +120,7 @@ const ConnectToLiveControl = React.memo(() => {
 
       if (result) {
         setIsConnected('connected')
-        toast.success('已连接到直播控制台')
+        toast.success(`${account.name} 已连接到直播控制台`)
       } else {
         throw new Error('连接直播控制台失败')
       }
@@ -130,12 +136,15 @@ const ConnectToLiveControl = React.memo(() => {
       return
     }
     try {
-      await window.ipcRenderer.invoke(IPC_CHANNELS.tasks.liveControl.disconnect, account.id)
-      toast.success('已断开连接')
+      const closed = await window.ipcRenderer.invoke(
+        IPC_CHANNELS.tasks.liveControl.disconnect,
+        account.id,
+      )
+      if (!closed) throw new Error('断开连接失败')
+      setIsConnected('disconnected')
+      toast.success(`${account.name} 已断开连接`)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '断开连接失败')
-    } finally {
-      setIsConnected('disconnected')
     }
   })
 

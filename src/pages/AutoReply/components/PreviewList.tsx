@@ -12,14 +12,16 @@ export default function PreviewList({
 }: {
   setHighLight: (commentId: string | null) => void
 }) {
-  const { replies, comments } = useAutoReply()
+  const { replies, comments, session, isListening } = useAutoReply()
   const { currentAccountId } = useAccounts()
   const handleSendReply = async (replyContent: string, _commentId: string) => {
+    if (!session || isListening !== 'listening') return
     try {
       await window.ipcRenderer.invoke(
         IPC_CHANNELS.tasks.autoReply.sendReply,
         currentAccountId,
         replyContent,
+        session.id,
       )
       // removeReply(commentId)
     } catch (error) {
@@ -66,6 +68,7 @@ export default function PreviewList({
                           size="icon"
                           className="invisible group-hover:visible h-6 w-6"
                           title="发送"
+                          disabled={isListening !== 'listening'}
                           onClick={() => handleSendReply(reply.replyContent, reply.commentId)}
                         >
                           <SendHorizontalIcon className="h-4 w-4" />

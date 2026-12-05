@@ -106,8 +106,9 @@ export class TaobaoPlatform implements IPlatform, IPerformPopup, IPerformComment
   }
 
   startCommentListener(
-    onComment: (comment: LiveMessage) => void,
+    onComment: CommentCallback,
     source: CommentListenerConfig['source'],
+    onSession?: (broadcastId: string) => void,
   ): void | Promise<void> {
     if (source !== 'taobao') {
       throw new Error('淘宝评论监听器只能用于淘宝平台')
@@ -115,6 +116,8 @@ export class TaobaoPlatform implements IPlatform, IPerformPopup, IPerformComment
     if (!this.mainPage) {
       throw new PageNotFoundError()
     }
+    const liveId = new URL(this.mainPage.url()).searchParams.get('liveId')
+    if (liveId) onSession?.(liveId)
     this.commentListener = new TaobaoCommentListener(this.mainPage, onComment)
     this.commentListener.start()
   }

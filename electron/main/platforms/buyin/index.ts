@@ -3,7 +3,7 @@ import type { Page } from 'playwright'
 import type { PlatformError } from '#/errors/PlatformError'
 import type { BrowserSession } from '#/managers/BrowserSessionManager'
 import { DouyinPlatform } from '../douyin'
-import { CompassListener, ControlListener } from '../douyin/commentListener'
+import { CompassListener, ControlListener, observeBroadcast } from '../douyin/commentListener'
 // 百应和抖店共用
 import { connect, ensurePage, openUrlByElement } from '../helper'
 import type {
@@ -47,6 +47,7 @@ export class BuyinPlatform
       const newPage = await openUrlByElement(page, URLS.LIVE_CONTROL_PAGE)
       browserSession.page = newPage
       this.mainPage = newPage
+      observeBroadcast(newPage)
       await page.close()
     }
     return isConnected
@@ -93,16 +94,21 @@ export class BuyinPlatform
     return await DouyinPlatform.prototype.performComment.call(this, message, pinTop)
   }
 
-  startCommentListener(onComment: (comment: LiveMessage) => void, source: 'control' | 'compass') {
+  startCommentListener(
+    onComment: CommentCallback,
+    source: 'control' | 'compass',
+    onSession?: (id: string) => void,
+    onError?: (error: unknown) => void,
+  ) {
     const pageResult = ensurePage(this.mainPage)
     if (Result.isFailure(pageResult)) {
       throw pageResult.error
     }
     const page = pageResult.value
     if (source === 'control') {
-      this.commentListener = new ControlListener(page)
+      this.commentListener = new ControlListener(page, onSession)
     } else {
-      this.commentListener = new CompassListener('buyin', page)
+      this.commentListener = new CompassListener('buyin', page, onSession, onError)
     }
     return this.commentListener.startCommentListener(onComment, source)
   }

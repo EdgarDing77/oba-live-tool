@@ -1,9 +1,9 @@
 import { Result } from '@praha/byethrow'
-import { globalShortcut } from 'electron'
 import { throttle } from 'lodash-es'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { createLogger } from '#/logger'
 import { accountManager } from '#/managers/AccountManager'
+import { registerRoomShortcuts, unregisterRoomShortcuts } from '#/managers/RoomShortcuts'
 import { typedIpcMainHandle } from '#/utils'
 
 const TASK_NAME = '自动弹窗'
@@ -19,7 +19,7 @@ function setupIpcHandlers() {
         const logger = createLogger(`@${accountManager.getAccountName(accountId)}`).scope(TASK_NAME)
         logger.error('启动任务失败：', error)
       }),
-      r => r.then(Result.isSuccess),
+      async result => Result.isSuccess(await result),
     )
   })
 
@@ -47,34 +47,28 @@ function setupIpcHandlers() {
 
   typedIpcMainHandle(IPC_CHANNELS.tasks.autoPopUp.registerShortcuts, (_, accountId, shortcuts) => {
     const logger = createLogger(`@${accountManager.getAccountName(accountId)}`).scope('快捷键弹窗')
-    for (const sc of shortcuts) {
-      globalShortcut.register(
-        sc.accelerator,
-        throttle(
-          () => {
-            Result.pipe(
-              accountManager.getSession(accountId),
-              Result.andThen(accountSession =>
-                accountSession.updateTaskConfig(TASK_TYPE, {
-                  goodsIds: sc.goodsIds,
-                  goodsItems: [], // 清空单品循环配置，保证快捷键正常执行
-                }),
-              ),
-              Result.inspect(_ => logger.info(`切换到商品组[${sc.goodsIds.join(',')}]`)),
-              Result.inspectError(error => {
-                logger.error('切换失败：', error)
-              }),
-            )
-          },
-          1000,
-          { trailing: false },
-        ),
-      )
+    if (Result.isFailure(accountManager.getSession(accountId))) {
+      return shortcuts.map(shortcut => shortcut.accelerator)
     }
+    const apply = throttle(
+      (goodsIds: number[]) => {
+        Result.pipe(
+          accountManager.getSession(accountId),
+          Result.andThen(session =>
+            session.updateTaskConfig(TASK_TYPE, { goodsIds, goodsItems: [] }),
+          ),
+          Result.inspect(() => logger.info(`切换到商品组[${goodsIds.join(',')}]`)),
+          Result.inspectError(error => logger.error('切换失败：', error)),
+        )
+      },
+      1000,
+      { trailing: false },
+    )
+    return registerRoomShortcuts(accountId, shortcuts, apply)
   })
 
-  typedIpcMainHandle(IPC_CHANNELS.tasks.autoPopUp.unregisterShortcuts, () => {
-    globalShortcut.unregisterAll()
+  typedIpcMainHandle(IPC_CHANNELS.tasks.autoPopUp.unregisterShortcuts, (_, accountId) => {
+    unregisterRoomShortcuts(accountId)
   })
 }
 

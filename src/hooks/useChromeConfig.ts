@@ -26,6 +26,8 @@ interface ChromeConfig {
 }
 
 interface ChromeConfigStore {
+  defaultPath: string
+  setDefaultPath: (path: string) => void
   contexts: Record<string, ChromeConfig>
   setPath: (accountId: string, path: string) => void
   setStorageState: (accountId: string, storageState: string) => void
@@ -54,6 +56,8 @@ export const useChromeConfigStore = create<ChromeConfigStore>()(
         return state.contexts[accountId]
       }
       return {
+        defaultPath: '',
+        setDefaultPath: defaultPath => set({ defaultPath }),
         contexts: {
           default: defaultContext(),
         },

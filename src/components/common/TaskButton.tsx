@@ -31,12 +31,12 @@ export function TaskButton({
             >
               {isTaskRunning ? (
                 <>
-                  <CarbonStopFilledAlt className="mr-2 h-4 w-4" />
+                  <CarbonStopFilledAlt aria-hidden="true" className="mr-2 h-4 w-4" />
                   停止任务
                 </>
               ) : (
                 <>
-                  <CarbonPlayFilledAlt className="mr-2 h-4 w-4" />
+                  <CarbonPlayFilledAlt aria-hidden="true" className="mr-2 h-4 w-4" />
                   开始任务
                 </>
               )}

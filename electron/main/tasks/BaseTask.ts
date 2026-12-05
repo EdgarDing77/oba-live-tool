@@ -27,7 +27,7 @@ export function createTask(
     }
   }
 
-  async function stop(reason: TaskStopReason = TaskStopReason.MANUAL, err?: unknown) {
+  function stop(reason: TaskStopReason = TaskStopReason.MANUAL, err?: unknown) {
     if (!isRunning) return
     isRunning = false
     if (err) {
@@ -35,7 +35,11 @@ export function createTask(
     } else {
       logger.info('任务已停止')
     }
-    hooks.onStop?.()
+    try {
+      hooks.onStop?.()
+    } catch (error) {
+      logger.error('任务清理失败：', error)
+    }
     stopListeners.forEach(cb => {
       cb(taskId, reason, err)
     })

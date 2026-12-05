@@ -4,6 +4,8 @@ import { IPC_CHANNELS } from './ipcChannels'
 
 export interface IpcChannels {
   // LiveControl
+  [IPC_CHANNELS.tasks.liveControl.snapshot]: () => RoomRuntimeSnapshot[]
+  [IPC_CHANNELS.tasks.liveControl.connectedEvent]: (accountId: string) => void
   [IPC_CHANNELS.tasks.liveControl.connect]: (params: {
     chromePath?: string
     headless?: boolean
@@ -48,8 +50,8 @@ export interface IpcChannels {
   [IPC_CHANNELS.tasks.autoPopUp.registerShortcuts]: (
     accountId: string,
     shortcuts: { accelerator: string; goodsIds: number[] }[],
-  ) => void
-  [IPC_CHANNELS.tasks.autoPopUp.unregisterShortcuts]: () => void
+  ) => string[]
+  [IPC_CHANNELS.tasks.autoPopUp.unregisterShortcuts]: (accountId: string) => void
 
   // AutoReply
   [IPC_CHANNELS.tasks.autoReply.startCommentListener]: (
@@ -57,9 +59,18 @@ export interface IpcChannels {
     config: CommentListenerConfig,
   ) => boolean
   [IPC_CHANNELS.tasks.autoReply.stopCommentListener]: (accountId: string) => void
-  [IPC_CHANNELS.tasks.autoReply.sendReply]: (accountId: string, replyContent: string) => void
-  [IPC_CHANNELS.tasks.autoReply.listenerStopped]: (accountId: string) => void
+  [IPC_CHANNELS.tasks.autoReply.sendReply]: (
+    accountId: string,
+    replyContent: string,
+    sessionId: string,
+  ) => void
+  [IPC_CHANNELS.tasks.autoReply.sessionChanged]: (
+    accountId: string,
+    session: CommentSessionInfo,
+  ) => void
+  [IPC_CHANNELS.tasks.autoReply.listenerStopped]: (accountId: string, error?: string) => void
   [IPC_CHANNELS.tasks.autoReply.showComment]: (data: {
+    sessionId: string
     comment: LiveMessage
     accountId: string
   }) => void
@@ -95,15 +106,22 @@ export interface IpcChannels {
   [IPC_CHANNELS.tasks.aiChat.error]: (data: { error: string }) => void
 
   // 视频号上墙
-  [IPC_CHANNELS.tasks.pinComment]: (params: { accountId: string; content: string }) => void
+  [IPC_CHANNELS.tasks.pinComment]: (params: {
+    accountId: string
+    content: string
+    sessionId: string
+  }) => void
 
   // 一键发红包
   [IPC_CHANNELS.tasks.redPacket.send]: (accountId: string, duration: string) => boolean
 
   // 实时数据导出
-  [IPC_CHANNELS.commentExport.listFiles]: () => ExportFileInfo[]
-  [IPC_CHANNELS.commentExport.exportCsv]: (accountId?: string) => ExportCsvResult
-  [IPC_CHANNELS.commentExport.openFolder]: () => string
+  [IPC_CHANNELS.commentExport.listFiles]: (accountId: string) => ExportFileInfo[]
+  [IPC_CHANNELS.commentExport.exportCsv]: (
+    accountId: string,
+    session: Pick<CommentSessionInfo, 'id' | 'platform'>,
+  ) => ExportCsvResult
+  [IPC_CHANNELS.commentExport.openFolder]: (accountId?: string) => string
 
   // Updater
   [IPC_CHANNELS.updater.checkUpdate]: () => Promise<

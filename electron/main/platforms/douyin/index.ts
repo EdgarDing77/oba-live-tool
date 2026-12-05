@@ -24,7 +24,7 @@ import type {
   IPlatform,
   ISendRedPacket,
 } from '../IPlatform'
-import { CompassListener, ControlListener } from './commentListener'
+import { CompassListener, ControlListener, observeBroadcast } from './commentListener'
 import { REGEXPS, SELECTORS, TEXTS, URLS } from './constant'
 import { douyinElementFinder as elementFinder } from './element-finder'
 
@@ -53,6 +53,7 @@ export class DouyinPlatform
     })
     if (isConnected) {
       this.mainPage = page
+      observeBroadcast(page)
     }
     // 2026.9
     // 抖店直接登录进入中控台的话会有两个一模一样的页面元素，
@@ -110,14 +111,19 @@ export class DouyinPlatform
     return this.mainPage
   }
 
-  startCommentListener(onComment: (comment: LiveMessage) => void, source: 'control' | 'compass') {
-    Result.pipe(
+  startCommentListener(
+    onComment: CommentCallback,
+    source: 'control' | 'compass',
+    onSession?: (id: string) => void,
+    onError?: (error: unknown) => void,
+  ) {
+    return Result.pipe(
       ensurePage(this.mainPage),
       Result.map(page => {
         if (source === 'control') {
-          this.commentListener = new ControlListener(page)
+          this.commentListener = new ControlListener(page, onSession)
         } else {
-          this.commentListener = new CompassListener('douyin', page)
+          this.commentListener = new CompassListener('douyin', page, onSession, onError)
         }
         return this.commentListener.startCommentListener(onComment, source)
       }),

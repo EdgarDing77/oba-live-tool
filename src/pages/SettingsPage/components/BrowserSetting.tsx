@@ -2,7 +2,11 @@ import { EraserIcon, FolderSearchIcon, SearchIcon } from 'lucide-react'
 import { useId, useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { SimpleIconsGooglechrome, SimpleIconsMicrosoftedge } from '@/components/icons/simpleIcons'
-import { useCurrentChromeConfig, useCurrentChromeConfigActions } from '@/hooks/useChromeConfig'
+import {
+  useChromeConfigStore,
+  useCurrentChromeConfig,
+  useCurrentChromeConfigActions,
+} from '@/hooks/useChromeConfig'
 import { useToast } from '@/hooks/useToast'
 import {
   AlertDialog,
@@ -28,9 +32,13 @@ import { Label } from '../../../components/ui/label'
 import { Separator } from '../../../components/ui/separator'
 import { Switch } from '../../../components/ui/switch'
 
-export function BrowserSetting() {
-  const path = useCurrentChromeConfig(context => context.path)
-  const { setPath, setStorageState } = useCurrentChromeConfigActions()
+export function BrowserSetting({ global = false }: { global?: boolean }) {
+  const roomPath = useCurrentChromeConfig(context => context.path)
+  const defaultPath = useChromeConfigStore(s => s.defaultPath)
+  const setDefaultPath = useChromeConfigStore(s => s.setDefaultPath)
+  const path = global ? defaultPath : roomPath
+  const { setPath: setRoomPath, setStorageState } = useCurrentChromeConfigActions()
+  const setPath = global ? setDefaultPath : setRoomPath
   const [isDetecting, setIsDetecting] = useState(false)
   const [edgeFirst, setEdgeFirst] = useState(false)
   const { toast } = useToast()
@@ -76,8 +84,12 @@ export function BrowserSetting() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>浏览器设置</CardTitle>
-        <CardDescription>配置浏览器路径</CardDescription>
+        <CardTitle>{global ? '默认浏览器' : '直播间浏览器'}</CardTitle>
+        <CardDescription>
+          {global
+            ? '新直播间和未指定浏览器的直播间使用此路径。'
+            : '可为本直播间指定浏览器路径，留空时使用全局默认浏览器。'}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {/* 自动检测 */}
@@ -117,7 +129,7 @@ export function BrowserSetting() {
             <Input
               value={path}
               onChange={e => setPath(e.target.value)}
-              placeholder="请选择或输入浏览器路径"
+              placeholder={global ? '请选择或输入浏览器路径' : defaultPath || '使用全局默认浏览器'}
               className="font-mono"
             />
             <Button variant="outline" onClick={handleSelectChrome}>
@@ -138,41 +150,45 @@ export function BrowserSetting() {
           </p>
         </div>
 
-        <Separator />
+        {!global && (
+          <>
+            <Separator />
 
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h4 className="text-sm font-medium leading-none">重置登录状态</h4>
-            <p className="text-sm text-muted-foreground">
-              清除已保存的登录信息，下次启动时需要重新登录
-            </p>
-          </div>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="destructive">
-                <EraserIcon className="mr-2 h-4 w-4" />
-                重置
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>确认重置登录状态？</AlertDialogTitle>
-                <AlertDialogDescription>
-                  此操作将清除已保存的登录信息，您需要在下次启动时重新登录。此操作无法撤销。
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>取消</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={handleCookiesReset}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                >
-                  确认重置
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </div>
+            <div className="flex items-center justify-between">
+              <div className="space-y-1">
+                <h4 className="text-sm font-medium leading-none">重置登录状态</h4>
+                <p className="text-sm text-muted-foreground">
+                  清除本直播间已保存的登录信息，下次连接时需要重新登录
+                </p>
+              </div>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="destructive">
+                    <EraserIcon className="mr-2 h-4 w-4" />
+                    重置
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>确认重置登录状态？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      此操作将清除已保存的登录信息，您需要在下次启动时重新登录。此操作无法撤销。
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={handleCookiesReset}
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    >
+                      确认重置
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </>
+        )}
       </CardContent>
     </Card>
   )

@@ -1,6 +1,6 @@
 import { useMemoizedFn } from 'ahooks'
 import type { LogMessage } from 'electron-log'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -32,28 +32,8 @@ export default function LogDisplayer() {
   const scrollAreaRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
 
-  const scrollToBottom = useCallback(() => {
-    if (viewportRef.current && autoScroll) {
-      const scrollContainer = viewportRef.current
-      requestAnimationFrame(() => {
-        scrollContainer.scrollTop = scrollContainer.scrollHeight
-      })
-    }
-  }, [autoScroll])
-
-  const parseLogMessage = (log: LogMessage): ParsedLog | null => {
-    if (!log.data || log.data.length === 0) {
-      return null
-    }
-    return {
-      id: crypto.randomUUID(),
-      timestamp: log.date.toLocaleString(),
-      module: log.scope ?? 'App',
-      level: typeof log.level === 'string' ? log.level.toUpperCase() : 'INFO',
-      // 只保留换行符之前的内容
-      message: log.data.map(String).join(' ').split('\n')[0],
-    }
-  }
+  const pending = useRef<ParsedLog[]>([])
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     // 监听 ScrollArea 的 viewport 元素
@@ -68,21 +48,31 @@ export default function LogDisplayer() {
     }
   }, [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: parseLogMessage 不影响
-  const handleLogMessage = useCallback(
-    (message: LogMessage) => {
-      const parsed = parseLogMessage(message)
-      if (parsed) {
-        setLogMessages(prev => [...prev.slice(-MAX_LOG_MESSAGES + 1), parsed])
-        if (autoScroll) {
-          scrollToBottom()
-        }
-      }
-    },
-    [autoScroll, scrollToBottom],
-  )
+  useIpcListener(IPC_CHANNELS.log, (log: LogMessage) => {
+    if (!log.data?.length) return
+    const batch = pending.current
+    if (batch.length === MAX_LOG_MESSAGES) batch.shift()
+    batch.push({
+      id: crypto.randomUUID(),
+      timestamp: log.date.toLocaleString(),
+      module: log.scope ?? 'App',
+      level: typeof log.level === 'string' ? log.level.toUpperCase() : 'INFO',
+      message: log.data.map(String).join(' ').split('\n')[0],
+    })
+    if (flushTimer.current !== undefined) return
+    flushTimer.current = setTimeout(() => {
+      const received = pending.current
+      pending.current = []
+      flushTimer.current = undefined
+      setLogMessages(prev => [...prev, ...received].slice(-MAX_LOG_MESSAGES))
+    }, 100)
+  })
 
-  useIpcListener(IPC_CHANNELS.log, handleLogMessage)
+  useEffect(() => () => clearTimeout(flushTimer.current), [])
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (autoScroll && viewport && logMessages.length) viewport.scrollTop = viewport.scrollHeight
+  }, [autoScroll, logMessages])
 
   const autoScrollId = useId()
 
@@ -109,8 +99,8 @@ export default function LogDisplayer() {
             variant="ghost"
             size="sm"
             onClick={() => {
+              pending.current = []
               setLogMessages([])
-              scrollToBottom()
             }}
             className="text-xs h-7 px-2 text-muted-foreground hover:text-destructive"
           >

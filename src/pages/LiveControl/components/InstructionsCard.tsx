@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 const instructions = [
   '选择平台并点击"连接直播控制台"按钮，等待登录',
   '登录成功后，即可使用自动发言和自动弹窗功能',
-  '自动回复功能目前仅对抖音小店和巨量百应开放',
+  '要同时操作另一个直播间，点击上方「添加直播间」，在新标签中选择平台并连接。',
 ]
 
 const InstructionsCard = React.memo(() => (

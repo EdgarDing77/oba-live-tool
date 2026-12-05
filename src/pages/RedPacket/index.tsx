@@ -15,10 +15,8 @@ import {
 } from '@/components/ui/select'
 import { useAccounts } from '@/hooks/useAccounts'
 import { useCurrentLiveControl } from '@/hooks/useLiveControl'
+import { defaultRedPacketSettings, useRedPacketStore } from '@/hooks/useRedPacket'
 import { useToast } from '@/hooks/useToast'
-import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
-import { immer } from 'zustand/middleware/immer'
 
 const DURATION_OPTIONS = [
   { value: '1分钟', label: '1分钟' },
@@ -29,38 +27,6 @@ const DURATION_OPTIONS = [
   { value: '3小时', label: '3小时' },
   { value: '6小时', label: '6小时' },
 ] as const
-
-interface RedPacketStore {
-  cooldownSeconds: number
-  duration: string
-  lastSendTime: Record<string, number>
-  setCooldownSeconds: (seconds: number) => void
-  setDuration: (duration: string) => void
-  setLastSendTime: (accountId: string, time: number) => void
-}
-
-const useRedPacketStore = create<RedPacketStore>()(
-  persist(
-    immer(set => ({
-      cooldownSeconds: 60,
-      duration: '6小时',
-      lastSendTime: {},
-      setCooldownSeconds: (seconds: number) =>
-        set(state => {
-          state.cooldownSeconds = seconds
-        }),
-      setDuration: (duration: string) =>
-        set(state => {
-          state.duration = duration
-        }),
-      setLastSendTime: (accountId: string, time: number) =>
-        set(state => {
-          state.lastSendTime[accountId] = time
-        }),
-    })),
-    { name: 'red-packet-storage', version: 2 },
-  ),
-)
 
 function formatRemaining(seconds: number): string {
   if (seconds <= 0) return ''
@@ -78,33 +44,31 @@ export default function RedPacket() {
   const { toast } = useToast()
   const accountId = useAccounts(store => store.currentAccountId)
   const isConnected = useCurrentLiveControl(context => context.isConnected)
-  const [isSending, setIsSending] = useState(false)
-
-  const cooldownSeconds = useRedPacketStore(s => s.cooldownSeconds)
-  const setCooldownSeconds = useRedPacketStore(s => s.setCooldownSeconds)
-  const duration = useRedPacketStore(s => s.duration)
-  const setDuration = useRedPacketStore(s => s.setDuration)
-  const lastSendTime = useRedPacketStore(s => s.lastSendTime[accountId] ?? 0)
-  const setLastSendTime = useRedPacketStore(s => s.setLastSendTime)
-
-  const [remaining, setRemaining] = useState(0)
-
-  useEffect(() => {
-    const update = () => {
-      const elapsed = Math.floor((Date.now() - lastSendTime) / 1000)
-      const left = Math.max(0, cooldownSeconds - elapsed)
-      setRemaining(left)
-    }
-    update()
-    const timer = setInterval(update, 1000)
-    return () => clearInterval(timer)
-  }, [lastSendTime, cooldownSeconds])
-
+  const settings = useRedPacketStore(s => s.contexts[accountId] ?? defaultRedPacketSettings)
+  const { cooldownSeconds, duration, lastSendTime } = settings
+  const isSending = useRedPacketStore(s => Boolean(s.sending[accountId]))
+  const updateSettings = useRedPacketStore(s => s.updateSettings)
+  const setSending = useRedPacketStore(s => s.setSending)
+  const [now, setNow] = useState(Date.now)
+  const deadline = lastSendTime + cooldownSeconds * 1000
+  const remaining = Math.max(0, Math.ceil((deadline - now) / 1000))
   const isCoolingDown = remaining > 0
 
+  useEffect(() => {
+    const start = Date.now()
+    setNow(start)
+    if (deadline <= start) return
+    const timer = setInterval(() => {
+      const time = Date.now()
+      setNow(time)
+      if (time >= deadline) clearInterval(timer)
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [deadline])
+
   const handleSend = useCallback(async () => {
-    if (isSending || isCoolingDown) return
-    setIsSending(true)
+    if (useRedPacketStore.getState().sending[accountId] || Date.now() < deadline) return
+    setSending(accountId, true)
     try {
       const result = await window.ipcRenderer.invoke(
         IPC_CHANNELS.tasks.redPacket.send,
@@ -113,25 +77,27 @@ export default function RedPacket() {
       )
       if (result) {
         toast.success('红包投放成功')
-        setLastSendTime(accountId, Date.now())
+        const time = Date.now()
+        setNow(time)
+        updateSettings(accountId, { lastSendTime: time })
       } else {
         toast.error('红包投放失败，请查看日志')
       }
     } catch {
       toast.error('红包投放出错')
     } finally {
-      setIsSending(false)
+      setSending(accountId, false)
     }
-  }, [isSending, isCoolingDown, accountId, duration, toast, setLastSendTime])
+  }, [deadline, accountId, duration, toast, updateSettings, setSending])
 
   const handleCooldownChange = useCallback(
     (value: string) => {
       const num = Number(value)
       if (!Number.isNaN(num) && num >= 0) {
-        setCooldownSeconds(Math.floor(num))
+        updateSettings(accountId, { cooldownSeconds: Math.min(86400, Math.floor(num)) })
       }
     },
-    [setCooldownSeconds],
+    [accountId, updateSettings],
   )
 
   const buttonLabel = isSending
@@ -157,7 +123,10 @@ export default function RedPacket() {
         <CardContent className="space-y-6">
           <div className="space-y-2">
             <Label>限时领取时长</Label>
-            <Select value={duration} onValueChange={setDuration}>
+            <Select
+              value={duration}
+              onValueChange={duration => updateSettings(accountId, { duration })}
+            >
               <SelectTrigger className="w-40">
                 <SelectValue />
               </SelectTrigger>
@@ -169,15 +138,14 @@ export default function RedPacket() {
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">
-              投放红包时自动选择的限时领取时长
-            </p>
+            <p className="text-xs text-muted-foreground">投放红包时自动选择的限时领取时长</p>
           </div>
 
           <div className="space-y-2">
-            <Label>冷却时间（秒）</Label>
+            <Label htmlFor="packet-cooldown">冷却时间（秒）</Label>
             <div className="flex items-center space-x-2">
               <Input
+                id="packet-cooldown"
                 type="number"
                 value={cooldownSeconds}
                 onChange={e => handleCooldownChange(e.target.value)}
@@ -186,7 +154,9 @@ export default function RedPacket() {
                 max="86400"
                 step="1"
               />
-              <span className="text-sm text-muted-foreground">秒（0 = 无冷却，最大 86400 = 24小时）</span>
+              <span className="text-sm text-muted-foreground">
+                秒（0 = 无冷却，最大 86400 = 24小时）
+              </span>
             </div>
             <p className="text-xs text-muted-foreground">
               每次发放红包后需等待冷却时间结束才能再次发放，防止误操作

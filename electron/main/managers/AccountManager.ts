@@ -1,44 +1,54 @@
 import { Result } from '@praha/byethrow'
 import { ErrorFactory } from '@praha/error-factory'
-import { emitter } from '#/event/eventBus'
-import { createLogger } from '#/logger'
+import type { BrowserConfig } from '#/managers/BrowserSessionManager'
+import { unregisterRoomShortcuts } from '#/managers/RoomShortcuts'
 import { AccountSession } from '#/services/AccountSession'
 
 class AccountNotFoundError extends ErrorFactory({
   name: 'AccountNotFoundError',
-  message: '账号不存在，请先连接中控台',
+  message: '直播间尚未连接中控台',
 }) {}
 
 export class AccountManager {
-  accountSessions: Map<string, AccountSession> = new Map()
-  accountNames: Map<string, string> = new Map()
-  private logger = createLogger('账号管理')
+  private sessions = new Map<string, AccountSession>()
+  private closing = new Map<string, Promise<void>>()
+  private cleanupEpoch = 0
+  private cleaning?: Promise<void>
+  private accountNames = new Map<string, string>()
 
-  constructor() {
-    emitter.on('page-closed', ({ accountId }) => {
-      this.closeSession(accountId)
-    })
+  async connect(platform: LiveControlPlatform, account: Account, config: BrowserConfig) {
+    if (this.cleaning) throw new Error('正在关闭直播工作台')
+    const epoch = this.cleanupEpoch
+    const closing = this.closing.get(account.id)
+    if (closing) {
+      await closing
+      if (epoch !== this.cleanupEpoch) throw new Error('连接已取消')
+    }
+    let session = this.sessions.get(account.id)
+    if (!session) {
+      this.setAccountName(account.id, account.name)
+      const created: AccountSession = new AccountSession(platform, account, () => {
+        if (this.sessions.get(account.id) === created) void this.closeSession(account.id)
+      })
+      this.sessions.set(account.id, created)
+      session = created
+    }
+    if (session.platformName !== platform) throw new Error('请先断开当前平台的连接')
+    try {
+      await session.connect(config)
+    } catch (error) {
+      if (this.sessions.get(account.id) === session) await this.closeSession(account.id)
+      throw error
+    }
   }
 
-  createSession(platformName: LiveControlPlatform, account: Account) {
-    this.setAccountName(account.id, account.name)
-    const existSession = this.accountSessions.get(account.id)
-    if (existSession) {
-      this.logger.warn('检测到已存在建立的连接，将关闭已建立的连接')
-      existSession.disconnect()
-    }
-
-    const accountSession = new AccountSession(platformName, account)
-    this.accountSessions.set(account.id, accountSession)
-    return accountSession
+  snapshot(): RoomRuntimeSnapshot[] {
+    return Array.from(this.sessions.values(), session => session.snapshot())
   }
 
   getSession(accountId: string): Result.Result<AccountSession, Error> {
-    const accountSession = this.accountSessions.get(accountId)
-    if (!accountSession) {
-      return Result.fail(new AccountNotFoundError())
-    }
-    return Result.succeed(accountSession)
+    const session = this.sessions.get(accountId)
+    return session?.isReady ? Result.succeed(session) : Result.fail(new AccountNotFoundError())
   }
 
   setAccountName(accountId: string, accountName: string) {
@@ -49,18 +59,28 @@ export class AccountManager {
     return this.accountNames.get(accountId) ?? '未定义账号'
   }
 
-  closeSession(accountId: string) {
-    const accountSession = this.accountSessions.get(accountId)
-    if (!accountSession) return
-
-    accountSession.disconnect()
-    this.accountSessions.delete(accountId)
+  closeSession(accountId: string): Promise<void> {
+    const session = this.sessions.get(accountId)
+    if (!session) return this.closing.get(accountId) ?? Promise.resolve()
+    unregisterRoomShortcuts(accountId)
+    this.sessions.delete(accountId)
+    const closing = session.disconnect().finally(() => {
+      this.closing.delete(accountId)
+    })
+    this.closing.set(accountId, closing)
+    return closing
   }
 
   cleanup() {
-    this.accountSessions.values().forEach(session => {
-      session.disconnect()
-    })
+    if (this.cleaning) return this.cleaning
+    ++this.cleanupEpoch
+    for (const accountId of this.sessions.keys()) void this.closeSession(accountId)
+    this.cleaning = Promise.all(this.closing.values())
+      .then(() => {})
+      .finally(() => {
+        this.cleaning = undefined
+      })
+    return this.cleaning
   }
 }
 

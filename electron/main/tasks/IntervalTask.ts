@@ -63,6 +63,7 @@ export function createIntervalTask(
 
     try {
       const executeResult = await execute(signal)
+      if (signal.aborted) return
       if (Result.isFailure(executeResult)) {
         // 任务被终止不影响后续（针对 restart）
         if (!(executeResult.error instanceof AbortError)) {
@@ -77,7 +78,7 @@ export function createIntervalTask(
       }
     } catch (error) {
       // 兜底用的，不能保证 execute 里涉及的第三方库代码不会抛出错误
-      task.stop(TaskStopReason.ERROR, new UnexpectedError({ cause: error }))
+      if (!signal.aborted) task.stop(TaskStopReason.ERROR, new UnexpectedError({ cause: error }))
     }
   }
 

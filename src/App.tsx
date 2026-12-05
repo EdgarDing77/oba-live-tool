@@ -1,5 +1,6 @@
 import { RefreshCwIcon, TerminalIcon } from 'lucide-react'
-import { Outlet } from 'react-router'
+import { Suspense } from 'react'
+import { Outlet, useMatch } from 'react-router'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import LogDisplayer from '@/components/common/LogDisplayer'
 import Sidebar from '@/components/common/Sidebar'
@@ -15,59 +16,20 @@ import { useDevMode } from '@/hooks/useDevMode'
 import { Header } from './components/common/Header'
 import { useIpcListener } from './hooks/useIpc'
 import './App.css'
-import { useEffect } from 'react'
+import { Button } from './components/ui/button'
 import { UpdateDialog } from './components/update/UpdateDialog'
 import { useAccounts } from './hooks/useAccounts'
-import { useAutoMessageStore } from './hooks/useAutoMessage'
-import { useAutoPopUpStore } from './hooks/useAutoPopUp'
-import { useAutoReply, useAutoReplyStore } from './hooks/useAutoReply'
+import { useGlobalPopupShortcuts } from './hooks/useAutoPopUp'
 import { useChromeConfigStore } from './hooks/useChromeConfig'
-import { useLiveControlStore } from './hooks/useLiveControl'
-import { useToast } from './hooks/useToast'
+import { useRoomRuntime } from './hooks/useRoomRuntime'
 import { useUpdateConfigStore, useUpdateStore } from './hooks/useUpdate'
 
 function useGlobalIpcListener() {
-  const { handleComment } = useAutoReply()
-  const { setIsListening } = useAutoReplyStore()
-  const { setIsConnected, setAccountName } = useLiveControlStore()
-  const setIsRunningAutoMessage = useAutoMessageStore(s => s.setIsRunning)
-  const setIsRunningAutoPopUp = useAutoPopUpStore(s => s.setIsRunning)
   const setStorageState = useChromeConfigStore(s => s.setStorageState)
   const enableAutoCheckUpdate = useUpdateConfigStore(s => s.enableAutoCheckUpdate)
   const handleUpdate = useUpdateStore.use.handleUpdate()
-  const { toast } = useToast()
-
-  useIpcListener(IPC_CHANNELS.tasks.autoReply.showComment, ({ comment, accountId }) => {
-    handleComment(comment, accountId)
-  })
-
-  useIpcListener(IPC_CHANNELS.tasks.liveControl.disconnectedEvent, id => {
-    setIsConnected(id, 'disconnected')
-    toast.error('直播控制台已断开连接')
-  })
-
-  useIpcListener(IPC_CHANNELS.tasks.autoMessage.stoppedEvent, id => {
-    setIsRunningAutoMessage(id, false)
-    toast.error('自动发言已停止')
-  })
-
-  useIpcListener(IPC_CHANNELS.tasks.autoPopUp.stoppedEvent, id => {
-    setIsRunningAutoPopUp(id, false)
-    toast.error('自动弹窗已停止')
-  })
-
-  useIpcListener(IPC_CHANNELS.tasks.autoReply.listenerStopped, id => {
-    setIsListening(id, 'stopped')
-  })
-
   useIpcListener(IPC_CHANNELS.chrome.saveState, (id, state) => {
     setStorageState(id, state)
-  })
-
-  useIpcListener(IPC_CHANNELS.tasks.liveControl.notifyAccountName, params => {
-    if (params.ok) {
-      setAccountName(params.accountId, params.accountName || '')
-    }
   })
 
   useIpcListener(IPC_CHANNELS.app.notifyUpdate, info => {
@@ -77,18 +39,18 @@ function useGlobalIpcListener() {
   })
 }
 
+function RoomShortcuts({ accountId }: { accountId: string }) {
+  useGlobalPopupShortcuts(accountId)
+  return null
+}
+
 function App() {
   const { enabled: devMode } = useDevMode()
-  const { accounts, currentAccountId } = useAccounts()
-
-  useEffect(() => {
-    const account = accounts.find(acc => acc.id === currentAccountId)
-    if (account) {
-      window.ipcRenderer.invoke(IPC_CHANNELS.account.switch, { account })
-    }
-  }, [accounts, currentAccountId])
+  const accounts = useAccounts(s => s.accounts)
+  const roomId = useMatch('/rooms/:roomId/*')?.params.roomId
 
   useGlobalIpcListener()
+  const runtime = useRoomRuntime()
 
   const handleRefresh = () => {
     window.location.reload()
@@ -100,6 +62,9 @@ function App() {
 
   return (
     <>
+      {accounts.map(account => (
+        <RoomShortcuts key={account.id} accountId={account.id} />
+      ))}
       <ContextMenu>
         <ContextMenuTrigger disabled={!devMode} className="min-h-screen">
           <div className="flex flex-col h-screen bg-gray-50">
@@ -112,8 +77,39 @@ function App() {
               <Sidebar />
 
               {/* 主要内容区域 */}
-              <main className="flex-1 overflow-y-auto p-8">
-                <Outlet />
+              <main
+                id="room-workspace"
+                role={roomId ? 'tabpanel' : undefined}
+                aria-labelledby={roomId ? `room-tab-${roomId}` : undefined}
+                className="min-w-0 flex-1 overflow-y-auto px-6"
+              >
+                <Suspense
+                  fallback={
+                    <p role="status" className="py-8 text-sm text-muted-foreground">
+                      正在加载页面…
+                    </p>
+                  }
+                >
+                  {runtime.status === 'ready' ? (
+                    <Outlet />
+                  ) : (
+                    <div
+                      role="status"
+                      className="flex items-center gap-3 py-8 text-sm text-muted-foreground"
+                    >
+                      {runtime.status === 'loading' ? (
+                        '正在读取直播间状态…'
+                      ) : (
+                        <>
+                          无法读取直播间状态。
+                          <Button variant="outline" onClick={runtime.retry}>
+                            重试
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </Suspense>
               </main>
             </div>
 

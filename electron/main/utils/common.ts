@@ -21,7 +21,10 @@ export async function abortableSleep(
         reject(new AbortError())
         return
       }
-      const timer = setTimeout(resolve, ms)
+      const timer = setTimeout(() => {
+        cleanup()
+        resolve()
+      }, ms)
       const onAbort = () => {
         cleanup()
         reject(new AbortError())

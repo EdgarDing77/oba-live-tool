@@ -1,17 +1,16 @@
 import { useMemoizedFn } from 'ahooks'
-import { useMemo } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { AUTO_REPLY } from '@/constants'
 import { EVENTS, eventEmitter } from '@/utils/events'
-import { matchObject } from '@/utils/filter'
+import { matchObject, viewerCommentHistory } from '@/utils/filter'
 import { useAccounts } from './useAccounts'
 import type { ChatMessage } from './useAIChat'
-import { type AIProvider, useAIProvider } from './useAIProvider'
-import { type AutoReplyConfig, useAutoReplyConfig } from './useAutoReplyConfig'
+import { type AIProvider, useAIProviderStore } from './useAIProvider'
+import { type AutoReplyConfig, getRoomReplyConfig } from './useAutoReplyConfig'
 import { useErrorHandler } from './useErrorHandler'
-import { useCurrentLiveControl } from './useLiveControl'
+import { useLiveControlStore } from './useLiveControl'
 
 interface ReplyPreview {
   id: string
@@ -38,6 +37,8 @@ type CommentMessage = MessageOf<Exclude<MessageType, EventMessageType>>
 type ListeningStatus = 'waiting' | 'listening' | 'stopped' | 'error'
 
 interface AutoReplyContext {
+  session?: CommentSessionInfo
+  revision: number
   isRunning: boolean
   isListening: ListeningStatus
   replies: ReplyPreview[]
@@ -48,6 +49,7 @@ interface AutoReplyState {
   contexts: Record<string, AutoReplyContext>
 }
 interface AutoReplyAction {
+  setSession: (accountId: string, session?: CommentSessionInfo) => void
   setIsRunning: (accountId: string, isRunning: boolean) => void
   setIsListening: (accountId: string, isListening: ListeningStatus) => void
   addComment: (accountId: string, comment: Message) => void
@@ -56,15 +58,39 @@ interface AutoReplyAction {
 }
 
 const createDefaultContext = (): AutoReplyContext => ({
+  revision: 0,
   isRunning: false,
   isListening: 'stopped',
   replies: [],
   comments: [],
 })
 
+const replySessionStorage = 'auto-reply-active-sessions'
+export function getSavedReplySessions(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(replySessionStorage) ?? '{}')
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function saveReplySession(accountId: string, sessionId?: string) {
+  const saved = getSavedReplySessions()
+  if (saved[accountId] === sessionId) return
+  if (sessionId) saved[accountId] = sessionId
+  else delete saved[accountId]
+  sessionStorage.setItem(replySessionStorage, JSON.stringify(saved))
+}
+
 export const useAutoReplyStore = create<AutoReplyState & AutoReplyAction>()(
   immer(set => {
     eventEmitter.on(EVENTS.ACCOUNT_REMOVED, (accountId: string) => {
+      saveReplySession(accountId)
       set(state => {
         delete state.contexts[accountId]
       })
@@ -79,14 +105,36 @@ export const useAutoReplyStore = create<AutoReplyState & AutoReplyAction>()(
 
     return {
       contexts: {},
+      setSession: (accountId, session) =>
+        set(state => {
+          const context = ensureContext(state, accountId)
+          context.revision++
+          if (!session || context.session?.id !== session.id) {
+            context.comments = []
+            context.replies = []
+          }
+          context.session = session
+          saveReplySession(accountId, context.isRunning ? session?.id : undefined)
+          if (!session) {
+            context.isRunning = false
+            context.isListening = 'stopped'
+          }
+        }),
       setIsRunning: (accountId, isRunning) =>
         set(state => {
           const context = ensureContext(state, accountId)
+          if (context.isRunning !== isRunning) context.revision++
           context.isRunning = isRunning
+          saveReplySession(accountId, isRunning ? context.session?.id : undefined)
         }),
       setIsListening: (accountId, isListening) =>
         set(state => {
           const context = ensureContext(state, accountId)
+          if (isListening === 'stopped' || isListening === 'error') {
+            context.revision++
+            context.isRunning = false
+            saveReplySession(accountId)
+          }
           context.isListening = isListening
         }),
 
@@ -217,7 +265,14 @@ async function sendMessage(
 ) {
   if (!content) return
   try {
-    await window.ipcRenderer.invoke(IPC_CHANNELS.tasks.autoReply.sendReply, accountId, content)
+    const sessionId = useAutoReplyStore.getState().contexts[accountId]?.session?.id
+    if (sessionId)
+      await window.ipcRenderer.invoke(
+        IPC_CHANNELS.tasks.autoReply.sendReply,
+        accountId,
+        content,
+        sessionId,
+      )
   } catch (err) {
     errorHandler(err, '自动发送回复失败')
   }
@@ -282,6 +337,7 @@ const handleAIReply = async (
     apiKey: string
     customBaseURL: string
   },
+  isCurrent: () => boolean,
   onReply: (content: string) => void,
   errorHandler: ReturnType<typeof useErrorHandler>['handleError'],
 ) => {
@@ -290,11 +346,7 @@ const handleAIReply = async (
   const { prompt, autoSend } = config.comment.aiReply
 
   // 筛选与该用户相关的评论和回复
-  const userComments = [comment, ...allComments].filter(
-    cmt =>
-      (cmt.msg_type === 'comment' || cmt.msg_type === 'wechat_channel_live_msg') &&
-      cmt.nick_name === comment.nick_name,
-  ) as CommentMessage[]
+  const userComments = viewerCommentHistory(comment, allComments)
   const userReplies = allReplies.filter(reply => reply.replyFor === comment.nick_name)
 
   // 生成 AI 请求的消息体
@@ -317,10 +369,10 @@ const handleAIReply = async (
       customBaseURL,
     })
 
-    if (replyContent && typeof replyContent === 'string') {
+    if (isCurrent() && replyContent && typeof replyContent === 'string') {
       onReply(replyContent)
       // 自动发送
-      if (autoSend) {
+      if (autoSend && getRoomReplyConfig(accountId).comment.aiReply.autoSend) {
         sendMessage(accountId, replyContent, errorHandler)
       }
     }
@@ -329,24 +381,35 @@ const handleAIReply = async (
   }
 }
 
-export function useAutoReply() {
-  const store = useAutoReplyStore()
-  const { currentAccountId } = useAccounts()
-  const accountName = useCurrentLiveControl(ctx => ctx.accountName)
-  const aiStore = useAIProvider('autoReply')
-  const { config } = useAutoReplyConfig()
+// One AI request per room, with at most three recent comments waiting for a reply.
+const pendingAI = new Map<string, Array<() => Promise<void>>>()
+function queueAI(accountId: string, work: () => Promise<void>) {
+  const queue = pendingAI.get(accountId)
+  if (queue) {
+    if (queue.length >= 3) queue.shift()
+    queue.push(work)
+    return
+  }
+  const waiting: Array<() => Promise<void>> = []
+  pendingAI.set(accountId, waiting)
+  void (async () => {
+    try {
+      await work()
+      while (waiting.length) await waiting.shift()?.()
+    } finally {
+      pendingAI.delete(accountId)
+    }
+  })()
+}
+
+export function useRoomCommentHandler() {
   const { handleError } = useErrorHandler()
-
-  const context = useMemo(() => {
-    return store.contexts[currentAccountId] || createDefaultContext()
-  }, [store.contexts, currentAccountId])
-
-  const { isRunning, isListening, comments, replies } = context
-
-  const handleComment = useMemoizedFn((comment: Message, accountId: string) => {
-    // const context = contexts[accountId] || createDefaultContext()
-    const currentContext =
-      useAutoReplyStore.getState().contexts[accountId] || createDefaultContext()
+  return useMemoizedFn((comment: Message, accountId: string, sessionId: string) => {
+    const store = useAutoReplyStore.getState()
+    const currentContext = store.contexts[accountId]
+    if (currentContext?.session?.id !== sessionId) return
+    const config = getRoomReplyConfig(accountId)
+    const accountName = useLiveControlStore.getState().contexts[accountId]?.accountName
     const { isRunning, comments: allComments, replies: allReplies } = currentContext
 
     store.addComment(accountId, comment)
@@ -369,29 +432,43 @@ export function useAutoReply() {
         case 'wechat_channel_live_msg':
         case 'comment': {
           // 优先尝试关键字回复
-          const keywordReplied = handleKeywordReply(comment, config, currentAccountId, handleError)
+          const keywordReplied = handleKeywordReply(comment, config, accountId, handleError)
           // 如果关键字未回复，且 AI 回复已启用，则尝试 AI 回复
           if (!keywordReplied && config.comment.aiReply.enable) {
+            const aiStore = useAIProviderStore.getState().autoReply
             const { provider, model } = aiStore.config
             const apiKey = aiStore.apiKeys[provider]
             const customBaseURL = aiStore.customBaseURL
-            handleAIReply(
-              accountId,
-              comment,
-              allComments,
-              allReplies,
-              config,
-              {
-                provider,
-                model,
-                apiKey,
-                customBaseURL,
-              },
-              (replyContent: string) => {
-                store.addReply(accountId, comment.msg_id, comment.nick_name, replyContent)
-              },
-              handleError,
-            )
+            const isCurrent = () => {
+              const latest = useAutoReplyStore.getState().contexts[accountId]
+              return (
+                latest?.revision === currentContext.revision &&
+                latest.session?.id === sessionId &&
+                latest.isRunning &&
+                getRoomReplyConfig(accountId).comment.aiReply.enable
+              )
+            }
+            queueAI(accountId, async () => {
+              if (!isCurrent()) return
+              await handleAIReply(
+                accountId,
+                comment,
+                allComments,
+                allReplies,
+                config,
+                {
+                  provider,
+                  model,
+                  apiKey,
+                  customBaseURL,
+                },
+                isCurrent,
+                (replyContent: string) => {
+                  store.addReply(accountId, comment.msg_id, comment.nick_name, replyContent)
+                },
+                handleError,
+              )
+            })
           }
           break
         }
@@ -420,21 +497,21 @@ export function useAutoReply() {
           window.ipcRenderer.invoke(IPC_CHANNELS.tasks.pinComment, {
             accountId,
             content: pureTextContent,
+            sessionId,
           })
         }
       }
     })()
   })
+}
+const emptyContext = createDefaultContext()
 
+export function useAutoReply() {
+  const currentAccountId = useAccounts(s => s.currentAccountId)
+  const context = useAutoReplyStore(s => s.contexts[currentAccountId] ?? emptyContext)
+  const store = useAutoReplyStore.getState()
   return {
-    // 当前账户的状态
-    isRunning,
-    isListening,
-    comments, // 当前账户的评论
-    replies, // 当前账户的回复
-
-    // Actions (绑定到当前账户)
-    handleComment,
+    ...context,
     setIsRunning: (running: boolean) => store.setIsRunning(currentAccountId, running),
     setIsListening: (listening: ListeningStatus) =>
       store.setIsListening(currentAccountId, listening),

@@ -38,3 +38,26 @@ export function matchObject(
     matchString(String(obj[field]), condition),
   )
 }
+
+type ViewerComment = Extract<
+  LiveMessage,
+  { msg_type: 'comment' | 'wechat_channel_live_msg' | 'taobao_comment' | 'xiaohongshu_comment' }
+>
+
+export function viewerCommentHistory(
+  current: ViewerComment,
+  history: LiveMessage[],
+): ViewerComment[] {
+  return [current, ...history].filter((item): item is ViewerComment => {
+    if (
+      item.msg_type !== 'comment' &&
+      item.msg_type !== 'wechat_channel_live_msg' &&
+      item.msg_type !== 'taobao_comment' &&
+      item.msg_type !== 'xiaohongshu_comment'
+    )
+      return false
+    if ('user_id' in item && 'user_id' in current && item.user_id && current.user_id)
+      return item.user_id === current.user_id
+    return item.nick_name === current.nick_name
+  })
+}

@@ -62,6 +62,7 @@ declare type AutoCommentTask = {
 }
 
 declare type SendBatchMessagesConfig = {
+  sessionId?: string
   messages: string[]
   count: number
   noSpace?: boolean
@@ -77,19 +78,33 @@ declare interface CommentListenerConfig {
   ws?: {
     port: number
   }
+  /** 手动续接的本机场次。平台返回的直播场次号优先。 */
+  resumeSessionId?: string
   /** 实时数据落盘开关，开启后监听期间的消息会写入本地文件 */
   dataExport?: {
     enable: boolean
   }
 }
 
-/** 导出目录下的数据文件信息 */
-declare type ExportFileInfo = {
-  name: string
-  filePath: string
+/** 一个直播间的一场采集。平台场次号缺失时由操作者标记开播。 */
+declare type CommentSessionInfo = {
+  id: string
+  accountId: string
+  platform: string
+  startedAt: number
+  broadcastId?: string
+  unconfirmed?: true
+}
+
+declare type ExportFileInfo = CommentSessionInfo & {
   size: number
   modifiedAt: number
 }
+
+declare type CommentCallback<T extends LiveMessage = LiveMessage> = (
+  message: T,
+  broadcastId?: string,
+) => void
 
 /** 导出 CSV 的结果 */
 declare type ExportCsvResult = {
@@ -108,8 +123,18 @@ declare type CommentListenerTask = {
 declare type PinCommentTask = {
   type: 'pin-comment'
   config: {
+    sessionId?: string
     comment: string
   }
+}
+
+declare interface RoomRuntimeSnapshot {
+  accountId: string
+  platform: LiveControlPlatform
+  status: 'connecting' | 'connected'
+  accountName: string | null
+  tasks: LiveControlTask['type'][]
+  commentSession: CommentSessionInfo | null
 }
 
 declare type LiveControlTask =
