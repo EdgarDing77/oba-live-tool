@@ -1,20 +1,7 @@
-import { useMemoizedFn } from 'ahooks'
-import { BanIcon, TrashIcon } from 'lucide-react'
 import { useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { useAccounts } from '@/hooks/useAccounts'
-import { useCurrentLiveControl } from '@/hooks/useLiveControl'
 import { useToast } from '@/hooks/useToast'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '../../../components/ui/alert-dialog'
 import { Button } from '../../../components/ui/button'
 import {
   Card,
@@ -25,11 +12,11 @@ import {
 } from '../../../components/ui/card'
 import { Input } from '../../../components/ui/input'
 
+import { RoomProfileAction } from './RoomProfileAction'
+
 export function AccountSetting() {
-  const { accounts, removeAccount, currentAccountId, updateAccountName } = useAccounts()
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const { accounts, currentAccountId, updateAccountName } = useAccounts()
   const { toast } = useToast()
-  const isConnected = useCurrentLiveControl(context => context.isConnected)
   const currentAccount = accounts.find(acc => acc.id === currentAccountId)
   const [name, setName] = useState(currentAccount?.name ?? '')
   const renameRoom = () => {
@@ -45,13 +32,6 @@ export function AccountSetting() {
     setName(trimmed)
     toast.success('直播间名称已保存')
   }
-  const handleDeleteAccount = useMemoizedFn(() => {
-    if (currentAccountId === 'default' || isConnected !== 'disconnected') return
-    removeAccount(currentAccountId)
-    setIsDeleteDialogOpen(false)
-    toast.success('直播间配置已删除')
-  })
-
   return (
     <Card>
       <CardHeader>
@@ -76,43 +56,8 @@ export function AccountSetting() {
             <span className="text-sm text-muted-foreground">直播间 </span>
             <span className="font-medium">{currentAccount?.name}</span>
           </div>
-          {currentAccountId !== 'default' ? (
-            isConnected === 'disconnected' ? (
-              <Button
-                variant="destructive"
-                size="sm"
-                className="gap-2"
-                onClick={() => setIsDeleteDialogOpen(true)}
-              >
-                <TrashIcon className="h-4 w-4" />
-                <span>删除直播间</span>
-              </Button>
-            ) : (
-              <Button variant="destructive" size="sm" className="gap-2" disabled>
-                <TrashIcon className="h-4 w-4" />
-                <span>请先断开中控台连接</span>
-              </Button>
-            )
-          ) : (
-            <Button disabled size="sm" className="gap-2">
-              <BanIcon className="h-4 w-4" />
-              <span>默认直播间</span>
-            </Button>
-          )}
+          <RoomProfileAction removeRoom />
         </div>
-
-        <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>确认删除「{currentAccount?.name}」的本地配置？</AlertDialogTitle>
-              <AlertDialogDescription>将从本机移除该直播间及其任务配置。</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>取消</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDeleteAccount}>确认</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
       </CardContent>
     </Card>
   )

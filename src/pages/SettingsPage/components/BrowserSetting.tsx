@@ -1,24 +1,12 @@
-import { EraserIcon, FolderSearchIcon, SearchIcon } from 'lucide-react'
+import { FolderSearchIcon, SearchIcon } from 'lucide-react'
 import { useId, useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
-import { SimpleIconsGooglechrome, SimpleIconsMicrosoftedge } from '@/components/icons/simpleIcons'
 import {
   useChromeConfigStore,
   useCurrentChromeConfig,
   useCurrentChromeConfigActions,
 } from '@/hooks/useChromeConfig'
 import { useToast } from '@/hooks/useToast'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '../../../components/ui/alert-dialog'
 import { Button } from '../../../components/ui/button'
 import {
   Card,
@@ -32,21 +20,18 @@ import { Label } from '../../../components/ui/label'
 import { Separator } from '../../../components/ui/separator'
 import { Switch } from '../../../components/ui/switch'
 
+import { RoomProfileAction } from './RoomProfileAction'
+
 export function BrowserSetting({ global = false }: { global?: boolean }) {
   const roomPath = useCurrentChromeConfig(context => context.path)
   const defaultPath = useChromeConfigStore(s => s.defaultPath)
   const setDefaultPath = useChromeConfigStore(s => s.setDefaultPath)
   const path = global ? defaultPath : roomPath
-  const { setPath: setRoomPath, setStorageState } = useCurrentChromeConfigActions()
+  const { setPath: setRoomPath } = useCurrentChromeConfigActions()
   const setPath = global ? setDefaultPath : setRoomPath
   const [isDetecting, setIsDetecting] = useState(false)
   const [edgeFirst, setEdgeFirst] = useState(false)
   const { toast } = useToast()
-
-  const handleCookiesReset = () => {
-    setStorageState('')
-    toast.success('登录状态已重置')
-  }
 
   const handleSelectChrome = async () => {
     try {
@@ -87,8 +72,8 @@ export function BrowserSetting({ global = false }: { global?: boolean }) {
         <CardTitle>{global ? '默认浏览器' : '直播间浏览器'}</CardTitle>
         <CardDescription>
           {global
-            ? '新直播间和未指定浏览器的直播间使用此路径。'
-            : '可为本直播间指定浏览器路径，留空时使用全局默认浏览器。'}
+            ? '各直播间可使用同一个浏览器程序，每个直播间单独启动进程并保存资料。'
+            : '本直播间使用独立浏览器进程，并按平台保存登录资料。程序路径留空时使用全局默认值。'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -138,15 +123,7 @@ export function BrowserSetting({ global = false }: { global?: boolean }) {
             </Button>
           </div>
           <p className="text-sm text-muted-foreground pt-1">
-            请选择
-            <span className="ml-1">
-              <SimpleIconsGooglechrome className="w-4 h-4 inline mx-1" />
-              chrome.exe
-            </span>
-            <span className="before:content-['|'] before:mx-1">
-              <SimpleIconsMicrosoftedge className="w-4 h-4 inline mx-1" />
-              msedge.exe
-            </span>
+            选择 Chrome 或 Edge 的可执行文件。更改将在下次连接时生效。
           </p>
         </div>
 
@@ -156,36 +133,12 @@ export function BrowserSetting({ global = false }: { global?: boolean }) {
 
             <div className="flex items-center justify-between">
               <div className="space-y-1">
-                <h4 className="text-sm font-medium leading-none">重置登录状态</h4>
+                <h4 className="text-sm font-medium leading-none">浏览器资料</h4>
                 <p className="text-sm text-muted-foreground">
-                  清除本直播间已保存的登录信息，下次连接时需要重新登录
+                  登录信息、站点数据和缓存按直播间和平台保存在本机。
                 </p>
               </div>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="destructive">
-                    <EraserIcon className="mr-2 h-4 w-4" />
-                    重置
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>确认重置登录状态？</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      此操作将清除已保存的登录信息，您需要在下次启动时重新登录。此操作无法撤销。
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>取消</AlertDialogCancel>
-                    <AlertDialogAction
-                      onClick={handleCookiesReset}
-                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    >
-                      确认重置
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <RoomProfileAction />
             </div>
           </>
         )}

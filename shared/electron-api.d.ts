@@ -135,6 +135,7 @@ export interface IpcChannels {
   [IPC_CHANNELS.updater.updateDownloaded]: (event?: UpdateDownloadedEvent) => void
 
   // Chrome
+  [IPC_CHANNELS.chrome.resetRoomProfile]: (accountId: string) => void
   [IPC_CHANNELS.chrome.selectPath]: () => string | null
   [IPC_CHANNELS.chrome.getPath]: (edge?: boolean) => string | null
   [IPC_CHANNELS.chrome.toggleDevTools]: () => void

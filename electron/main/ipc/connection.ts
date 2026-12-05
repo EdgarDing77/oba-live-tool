@@ -6,6 +6,9 @@ import { typedIpcMainHandle } from '#/utils'
 const TASK_NAME = '中控台'
 
 function setupIpcHandlers() {
+  typedIpcMainHandle(IPC_CHANNELS.chrome.resetRoomProfile, (_, accountId) =>
+    accountManager.resetRoomProfile(accountId),
+  )
   typedIpcMainHandle(IPC_CHANNELS.tasks.liveControl.snapshot, () => accountManager.snapshot())
   typedIpcMainHandle(
     IPC_CHANNELS.tasks.liveControl.connect,

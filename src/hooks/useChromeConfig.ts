@@ -3,25 +3,13 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import { EVENTS, eventEmitter } from '@/utils/events'
+import { getAccountData, STORAGE_KEYS } from '@/utils/storage'
 import { useAccounts } from './useAccounts'
-
-interface ChromeConfigV1 {
-  path: string
-  cookies: string
-}
-
-interface ChromeConfigV2 {
-  path: string
-  cookies: {
-    buyin: string
-    douyin: string
-    eos: string
-  }
-}
 
 interface ChromeConfig {
   path: string
   storageState: string
+  storagePlatform?: LiveControlPlatform
   headless: boolean
 }
 
@@ -71,6 +59,7 @@ export const useChromeConfigStore = create<ChromeConfigStore>()(
           set(state => {
             const context = ensureContext(state, accountId)
             context.storageState = storageState
+            if (!storageState) delete context.storagePlatform
           })
         },
         setHeadless: (accountId, headless) => {
@@ -83,46 +72,29 @@ export const useChromeConfigStore = create<ChromeConfigStore>()(
     }),
     {
       name: 'chrome-config',
-      version: 4,
+      version: 5,
       migrate: (persistedState, version) => {
-        if (version === 0) {
-          const persisted = persistedState as ChromeConfigV1
-          return {
-            contexts: {
-              default: {
-                path: persisted?.path,
-                storageState: '',
-              },
-            },
+        const previous = persistedState as {
+          defaultPath?: string
+          path?: string
+          contexts?: Record<string, Partial<ChromeConfig>>
+        }
+        const contexts: Record<string, ChromeConfig> = {}
+        const legacyContexts = previous.contexts ?? { default: { path: previous.path } }
+        for (const [id, room] of Object.entries(legacyContexts)) {
+          const storageState = version === 4 ? (room.storageState ?? '') : ''
+          contexts[id] = {
+            path: room.path ?? '',
+            headless: room.headless ?? false,
+            storageState,
+            // Old releases stored a single session per room, for the explicitly saved platform. An unknown owner is never imported.
+            storagePlatform: storageState
+              ? getAccountData<{ platform?: LiveControlPlatform }>(STORAGE_KEYS.LIVE_CONTROL, id)
+                  ?.platform
+              : undefined,
           }
         }
-        if (version === 1) {
-          const persisted = persistedState as {
-            contexts: Record<string, ChromeConfigV1>
-          }
-          return {
-            contexts: Object.fromEntries(
-              Object.entries(persisted.contexts).map(([accountId, context]) => [
-                accountId,
-                {
-                  ...context,
-                  storageState: '',
-                },
-              ]),
-            ),
-          }
-        }
-        if (version === 3) {
-          const persisted = persistedState as ChromeConfigV2
-          return {
-            contexts: {
-              default: {
-                path: persisted?.path,
-                storageState: '',
-              },
-            },
-          }
-        }
+        return { defaultPath: previous.defaultPath ?? '', contexts }
       },
     },
   ),

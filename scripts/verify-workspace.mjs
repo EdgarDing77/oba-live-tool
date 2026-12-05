@@ -100,6 +100,10 @@ try {
             },
           ]
         }
+        if (channel === 'chrome:resetRoomProfile' && window.failProfileReset) {
+          window.failProfileReset = false
+          throw new Error('测试磁盘故障')
+        }
         if (channel === 'app:getProviders') return null
         if (channel === 'tasks:autoPopup:registerShortcut' || channel === 'commentExport:listFiles')
           return []
@@ -108,10 +112,39 @@ try {
     }
     if (!localStorage.getItem('accounts-storage')) {
       localStorage.setItem(
+        'live-control-storage',
+        JSON.stringify({
+          version: 0,
+          state: { contexts: { default: { platform: 'douyin' } } },
+        }),
+      )
+      localStorage.setItem(
+        'chrome-config',
+        JSON.stringify({
+          version: 4,
+          state: {
+            contexts: {
+              default: { path: '', headless: false, storageState: '{"cookies":[],"origins":[]}' },
+              unassigned: {
+                path: '',
+                headless: false,
+                storageState: '{"cookies":[],"origins":[]}',
+              },
+            },
+          },
+        }),
+      )
+      localStorage.setItem(
         'accounts-storage',
         JSON.stringify({
           version: 0,
-          state: { accounts: [{ id: 'default', name: 'A 店' }], currentAccountId: 'default' },
+          state: {
+            accounts: [
+              { id: 'default', name: 'A 店' },
+              { id: 'unassigned', name: '待登录' },
+            ],
+            currentAccountId: 'default',
+          },
         }),
       )
       localStorage.setItem(
@@ -132,6 +165,8 @@ try {
   await link('全局设置').click()
   await page.getByPlaceholder('请选择或输入浏览器路径').fill('/shared/browser')
   await roomA.click()
+  await page.getByRole('combobox').click()
+  await page.getByRole('option', { name: '巨量百应' }).click()
   await button('连接直播控制台').click()
   await roomA.filter({ hasText: '连接中' }).waitFor()
   await button('添加直播间').click()
@@ -154,6 +189,13 @@ try {
     ['A 店', '/shared/browser'],
     ['B 店', '/room-b/browser'],
   ])
+
+  assert.equal(
+    await page.evaluate(
+      () => window.workspaceCalls.find(([c]) => c === 'tasks:liveControl:connect')[1].storageState,
+    ),
+    undefined,
+  )
 
   await link('自动弹窗').click()
   await button('添加商品').click()
@@ -220,10 +262,75 @@ try {
   await link('AI 助手').click()
   await page.getByRole('heading', { name: 'AI 助手', exact: true }).waitFor()
   assert.equal(requestedFiles.has(aiChunk.fileName), true)
-  assert.deepEqual(errors, [])
-  console.log(
-    '✓ 两个直播间可并发连接，启动与停止按房间路由，独立页签、配置迁移、全局路径与房间覆盖均通过',
+  await roomA.click()
+  await link('直播控制台').click()
+  await page.getByRole('combobox').click()
+  await page.getByRole('option', { name: '抖音小店' }).click()
+  await button('连接直播控制台').click()
+  await roomA.filter({ hasText: '连接中' }).waitFor()
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.workspaceCalls.findLast(([c]) => c === 'tasks:liveControl:connect')[1].storageState,
+    ),
+    '{"cookies":[],"origins":[]}',
   )
+  await page.evaluate(() => window.completeConnection())
+  await roomA.filter({ hasText: '已连接' }).waitFor()
+  await link('直播间设置').click()
+  assert.equal(await button('请先断开此直播间').isDisabled(), true)
+  await page.evaluate(() =>
+    window.emitWorkspaceEvent('tasks:liveControl:disconnectedEvent', 'default'),
+  )
+  await button('清除浏览器资料').click()
+  await button('取消').click()
+  const resetCalls = () =>
+    page.evaluate(() =>
+      window.workspaceCalls.filter(([c]) => c === 'chrome:resetRoomProfile').map(([, id]) => id),
+    )
+  assert.deepEqual(await resetCalls(), [])
+  await button('清除浏览器资料').click()
+  await page.evaluate(() => {
+    window.failProfileReset = true
+  })
+  await button('确认清除').click()
+  await page.getByRole('alert').filter({ hasText: '测试磁盘故障' }).waitFor()
+  const legacyState = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('chrome-config')).state.contexts.default.storageState,
+    )
+  assert.equal(await legacyState(), '{"cookies":[],"origins":[]}')
+  await button('确认清除').click()
+  await page.getByRole('alertdialog').waitFor({ state: 'hidden' })
+  assert.equal(await legacyState(), '')
+  await roomB.click()
+  await link('直播间设置').click()
+  await page.evaluate(
+    id => window.emitWorkspaceEvent('tasks:liveControl:disconnectedEvent', id),
+    idB,
+  )
+  await button('删除直播间').click()
+  await button('取消').click()
+  await roomB.waitFor()
+  await button('删除直播间').click()
+  await page
+    .getByRole('alertdialog')
+    .getByText('已归档的直播评论会保留。', { exact: false })
+    .waitFor()
+  await button('确认删除').click()
+  await roomB.waitFor({ state: 'detached' })
+  await roomA.waitFor()
+  assert.deepEqual(await resetCalls(), ['default', 'default', idB])
+  await page.getByRole('tab', { name: /^待登录/ }).click()
+  await button('连接直播控制台').click()
+  await page.getByRole('tab', { name: /^待登录.*已连接/ }).waitFor()
+  const unassigned = await page.evaluate(
+    () => window.workspaceCalls.findLast(([c]) => c === 'tasks:liveControl:connect')[1],
+  )
+  assert.equal(unassigned.account.id, 'unassigned')
+  assert.equal(unassigned.storageState, undefined)
+  assert.deepEqual(errors, [])
+  console.log('✓ 双房间连接与任务、换场与刷新恢复、旧登录归属、浏览器资料清理确认与失败重试均通过')
 } catch (error) {
   console.error(page.url(), errors, (await page.locator('body').textContent())?.slice(0, 1400))
   throw error

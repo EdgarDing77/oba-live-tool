@@ -6,7 +6,6 @@ import {
   type BrowserConfig,
   type BrowserSession,
   browserManager,
-  type StorageState,
 } from '#/managers/BrowserSessionManager'
 import { platformFactory } from '#/platforms'
 import {
@@ -67,9 +66,13 @@ export class AccountSession {
     if (this.closed) throw new Error('连接已取消')
   }
 
-  private async openBrowser(headless: boolean, chromePath?: string, storageState?: StorageState) {
+  private async openBrowser(headless: boolean, chromePath?: string, storageState?: string) {
     this.ensureOpen()
-    const session = await browserManager.createSession(headless, storageState, chromePath)
+    const session = await browserManager.createSession(this.account.id, this.platformName, {
+      headless,
+      storageState,
+      chromePath,
+    })
     if (this.closed) {
       await session.close()
       throw new Error('连接已取消')
@@ -80,15 +83,7 @@ export class AccountSession {
 
   private async open(config: BrowserConfig) {
     const { chromePath, headless = true } = config
-    let initialState: StorageState
-    if (config.storageState) {
-      const saved = JSON.parse(config.storageState)
-      if (!Array.isArray(saved?.cookies) || !Array.isArray(saved?.origins)) {
-        throw new Error('直播间登录状态格式无效，请清除该房间的登录状态后重试')
-      }
-      initialState = { cookies: saved.cookies, origins: saved.origins }
-    }
-    let session = await this.openBrowser(headless, chromePath, initialState)
+    let session = await this.openBrowser(headless, chromePath, config.storageState)
     if (!(await this.platform.connect(session))) {
       this.ensureOpen()
       if (headless) {
@@ -98,17 +93,20 @@ export class AccountSession {
       }
       await this.platform.login(session)
       if (headless) {
-        const state = await session.context.storageState()
+        // Chromium may discard session-only cookies on a clean exit between login and headless use.
+        const transientCookies = (await session.context.cookies()).filter(
+          cookie => cookie.expires === -1,
+        )
         await session.close()
-        session = await this.openBrowser(true, chromePath, state)
+        session = await this.openBrowser(true, chromePath)
+        if (transientCookies.length) await session.context.addCookies(transientCookies)
       }
       if (!(await this.platform.connect(session))) throw new Error('登录后未能进入直播控制台')
     }
 
-    const state = JSON.stringify(await session.context.storageState())
     this.ensureOpen()
     if (session.page.isClosed()) throw new Error('控制台页面已关闭')
-    windowManager.send(IPC_CHANNELS.chrome.saveState, this.account.id, state)
+    if (config.storageState) windowManager.send(IPC_CHANNELS.chrome.saveState, this.account.id, '')
     session.page.once('close', this.onPageClosed)
     this.isReady = true
     windowManager.send(IPC_CHANNELS.tasks.liveControl.connectedEvent, this.account.id)

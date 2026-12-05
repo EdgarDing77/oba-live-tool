@@ -59,6 +59,7 @@ export const IPC_CHANNELS = {
     openFolder: 'commentExport:openFolder',
   },
   chrome: {
+    resetRoomProfile: 'chrome:resetRoomProfile',
     getPath: 'chrome:getPath',
     setPath: 'chrome:setPath',
     selectPath: 'chrome:selectPath',

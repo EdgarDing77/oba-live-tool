@@ -93,7 +93,9 @@ const ConnectToLiveControl = React.memo(() => {
   const roomChromePath = useCurrentChromeConfig(context => context.path)
   const defaultPath = useChromeConfigStore(s => s.defaultPath)
   const chromePath = roomChromePath || defaultPath
-  const storageState = useCurrentChromeConfig(context => context.storageState)
+  const storageState = useCurrentChromeConfig(context =>
+    context.storagePlatform === platform ? context.storageState : undefined,
+  )
   let headless = useCurrentChromeConfig(context => context.headless)
   const account = useAccounts(store => store.getCurrentAccount())
 

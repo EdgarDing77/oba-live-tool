@@ -1,84 +1,198 @@
-import {
-  type Browser,
-  type BrowserContext,
-  type BrowserContextOptions,
-  chromium,
-  type Page,
-} from 'playwright'
+import { createHash } from 'node:crypto'
+import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { type BrowserContext, chromium, type Page } from 'playwright'
 
 export interface BrowserSession {
   context: BrowserContext
   page: Page
-  /** 释放本房间的上下文；最后一个房间退出时同时关闭浏览器。 */
+  profilePath: string
   close(): Promise<void>
 }
 
-export type StorageState = BrowserContextOptions['storageState']
 export interface BrowserConfig {
   chromePath?: string
   headless?: boolean
   storageState?: string
 }
 
-interface BrowserEntry {
-  browser: Promise<Browser>
-  rooms: number
+const platformHosts: Record<LiveControlPlatform, string[]> = {
+  douyin: ['fxg.jinritemai.com', 'compass.jinritemai.com'],
+  buyin: ['buyin.jinritemai.com', 'compass.jinritemai.com'],
+  eos: ['eos.douyin.com'],
+  wxchannel: ['channels.weixin.qq.com'],
+  kuaishou: ['zs.kwaixiaodian.com', 'login.kwaixiaodian.com'],
+  taobao: ['liveplatform.taobao.com', 'login.taobao.com'],
+  xiaohongshu: ['ark.xiaohongshu.com', 'customer.xiaohongshu.com'],
+  pgy: ['pgy.xiaohongshu.com'],
+  dev: [],
+}
+
+type LoginState = Awaited<ReturnType<BrowserContext['storageState']>>
+
+function legacyLogin(raw: string, platform: LiveControlPlatform): LoginState | undefined {
+  let saved: LoginState
+  try {
+    saved = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (!Array.isArray(saved?.cookies) || !Array.isArray(saved?.origins)) return
+  const hosts = platformHosts[platform]
+  const origins = saved.origins.filter(entry => {
+    if (!entry || !Array.isArray(entry.localStorage) || !URL.canParse(entry.origin)) return false
+    const url = new URL(entry.origin)
+    return url.protocol === 'https:' && hosts.includes(url.hostname)
+  })
+  const cookies = saved.cookies.filter(cookie => {
+    if (typeof cookie?.domain !== 'string') return false
+    const domain = cookie.domain.toLowerCase().replace(/^\./, '')
+    // Exact host cookies and the platform's own registrable domain only.
+    return hosts.some(host => host === domain || host.split('.').slice(1).join('.') === domain)
+  })
+  if (cookies.length || origins.length) return { cookies, origins }
+}
+
+async function exists(file: string) {
+  try {
+    await lstat(file)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+async function markLegacyConsumed(file: string, value: string) {
+  try {
+    await writeFile(file, value, { flag: 'wx', mode: 0o600 })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+}
+
+async function privateDirectory(dir: string) {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  if (!(await lstat(dir)).isDirectory()) throw new Error('浏览器资料路径必须是本机目录')
 }
 
 export class BrowserSessionManager {
-  private entries = new Map<string, BrowserEntry>()
+  private rooms = new Map<
+    string,
+    { platform: LiveControlPlatform; ready: Promise<BrowserSession> }
+  >()
+  private resetting = new Set<string>()
 
-  constructor(
-    private launch = (executablePath: string, headless: boolean) =>
-      chromium.launch({ executablePath, headless, chromiumSandbox: true }),
-  ) {}
+  constructor(private profileRoot?: string) {}
 
-  public async createSession(
-    headless = true,
-    storageState?: StorageState,
-    chromePath?: string,
+  private async accountDirectory(accountId: string) {
+    if (typeof accountId !== 'string' || !accountId.trim()) throw new Error('直播间标识无效')
+    const root =
+      this.profileRoot ??
+      path.join((await import('electron')).app.getPath('userData'), 'browser-profiles')
+    await privateDirectory(root)
+    const accountDir = path.join(root, createHash('sha256').update(accountId).digest('hex'))
+    await privateDirectory(accountDir)
+    return accountDir
+  }
+
+  async createSession(
+    accountId: string,
+    platform: LiveControlPlatform,
+    config: BrowserConfig,
   ): Promise<BrowserSession> {
-    let path = chromePath
-    if (!path) {
-      const { findChromium } = await import('#/utils/checkChrome')
-      path = await findChromium()
+    if (!Object.hasOwn(platformHosts, platform)) throw new Error('直播平台无效')
+    if (this.resetting.has(accountId)) throw new Error('正在重置本直播间浏览器资料')
+    const current = this.rooms.get(accountId)
+    if (current) {
+      if (current.platform !== platform) throw new Error('请先断开当前平台的连接')
+      return current.ready
     }
-    const key = JSON.stringify([path, headless])
-    let entry = this.entries.get(key)
-    if (!entry) {
-      const browser = this.launch(path, headless)
-      const created = { browser, rooms: 0 }
-      this.entries.set(key, created)
-      const forget = () => {
-        if (this.entries.get(key) === created) this.entries.delete(key)
-      }
-      void browser.then(instance => instance.once('disconnected', forget), forget)
-      entry = created
+
+    const release = () => {
+      if (this.rooms.get(accountId)?.ready === ready) this.rooms.delete(accountId)
     }
-    // 等待 launch/newContext 时也要持有引用，避免其他房间同时退出导致浏览器提前关闭。
-    const lease = entry
-    lease.rooms++
-    const browser = await lease.browser
-    let context: BrowserContext | undefined
-    let closing: Promise<void> | undefined
-    const release = async () => {
-      try {
-        await context?.close()
-      } finally {
-        if (--lease.rooms === 0) {
-          if (this.entries.get(key) === lease) this.entries.delete(key)
-          await browser.close()
-        }
-      }
-    }
-    const close = () => (closing ??= release())
+    const ready = this.open(accountId, platform, config, release)
+    this.rooms.set(accountId, { platform, ready })
     try {
-      context = await browser.newContext({ viewport: null, storageState })
-      const page = await context.newPage()
-      return { context, page, close }
+      return await ready
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
+  private async open(
+    accountId: string,
+    platform: LiveControlPlatform,
+    config: BrowserConfig,
+    release: () => void,
+  ): Promise<BrowserSession> {
+    const accountDir = await this.accountDirectory(accountId)
+    const profilePath = path.join(accountDir, platform)
+    await privateDirectory(profilePath)
+    const migrationMarker = path.join(accountDir, '.legacy-login-consumed')
+    const fresh = (await readdir(profilePath)).length === 0
+    const legacy =
+      fresh && config.storageState && !(await exists(migrationMarker))
+        ? legacyLogin(config.storageState, platform)
+        : undefined
+    let executablePath = config.chromePath
+    if (!executablePath) {
+      const { findChromium } = await import('#/utils/checkChrome')
+      executablePath = await findChromium()
+    }
+    // Chromium owns the native profile lock. Do not remove it or attach to another process.
+    const context = await chromium.launchPersistentContext(profilePath, {
+      executablePath,
+      headless: config.headless ?? true,
+      chromiumSandbox: true,
+      viewport: null,
+    })
+    const browser = context.browser()
+    browser?.once('disconnected', release)
+    if (!browser) context.once('close', release)
+    let closing: Promise<void> | undefined
+    const close = () => (closing ??= context.close().finally(release))
+    try {
+      if (legacy) {
+        await context.setStorageState(legacy)
+        await markLegacyConsumed(migrationMarker, platform)
+      }
+      const page = context.pages()[0] ?? (await context.newPage())
+      return { context, page, profilePath, close }
     } catch (error) {
       await close()
       throw error
+    }
+  }
+
+  async resetRoomProfile(accountId: string) {
+    if (this.rooms.has(accountId) || this.resetting.has(accountId))
+      throw new Error('请先断开本直播间并等待浏览器关闭')
+    this.resetting.add(accountId)
+    try {
+      const dir = await this.accountDirectory(accountId)
+      const entries = (await readdir(dir, { withFileTypes: true })).filter(entry =>
+        Object.hasOwn(platformHosts, entry.name),
+      )
+      for (const entry of entries) {
+        const profile = path.join(dir, entry.name)
+        if (!entry.isDirectory() || (await exists(path.join(profile, 'SingletonLock')))) {
+          throw new Error('浏览器资料仍被占用或路径无效，请关闭对应 Chrome 窗口后重试')
+        }
+      }
+      // Keep this marker even after resetting all profiles: old renderer credentials must not reappear.
+      await markLegacyConsumed(path.join(dir, '.legacy-login-consumed'), 'reset')
+      for (const entry of entries)
+        await rm(path.join(dir, entry.name), {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 150,
+        })
+    } finally {
+      this.resetting.delete(accountId)
     }
   }
 }

@@ -1,6 +1,6 @@
 import { Result } from '@praha/byethrow'
 import { ErrorFactory } from '@praha/error-factory'
-import type { BrowserConfig } from '#/managers/BrowserSessionManager'
+import { type BrowserConfig, browserManager } from '#/managers/BrowserSessionManager'
 import { unregisterRoomShortcuts } from '#/managers/RoomShortcuts'
 import { AccountSession } from '#/services/AccountSession'
 
@@ -14,10 +14,12 @@ export class AccountManager {
   private closing = new Map<string, Promise<void>>()
   private cleanupEpoch = 0
   private cleaning?: Promise<void>
+  private resetting = new Map<string, Promise<void>>()
   private accountNames = new Map<string, string>()
 
   async connect(platform: LiveControlPlatform, account: Account, config: BrowserConfig) {
     if (this.cleaning) throw new Error('正在关闭直播工作台')
+    if (this.resetting.has(account.id)) throw new Error('正在重置本直播间浏览器资料')
     const epoch = this.cleanupEpoch
     const closing = this.closing.get(account.id)
     if (closing) {
@@ -40,6 +42,22 @@ export class AccountManager {
       if (this.sessions.get(account.id) === session) await this.closeSession(account.id)
       throw error
     }
+  }
+
+  async resetRoomProfile(accountId: string) {
+    if (
+      this.cleaning ||
+      this.sessions.has(accountId) ||
+      this.closing.has(accountId) ||
+      this.resetting.has(accountId)
+    ) {
+      throw new Error('请先断开本直播间并等待浏览器关闭')
+    }
+    const resetting = browserManager.resetRoomProfile(accountId).finally(() => {
+      this.resetting.delete(accountId)
+    })
+    this.resetting.set(accountId, resetting)
+    return resetting
   }
 
   snapshot(): RoomRuntimeSnapshot[] {
@@ -75,7 +93,7 @@ export class AccountManager {
     if (this.cleaning) return this.cleaning
     ++this.cleanupEpoch
     for (const accountId of this.sessions.keys()) void this.closeSession(accountId)
-    this.cleaning = Promise.all(this.closing.values())
+    this.cleaning = Promise.all([...this.closing.values(), ...this.resetting.values()])
       .then(() => {})
       .finally(() => {
         this.cleaning = undefined

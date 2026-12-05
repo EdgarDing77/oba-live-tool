@@ -23,8 +23,8 @@
     "pretest": "vite build --mode=test",
     "test": "vitest run",
     "verify-export": "tsx scripts/verify-export.ts",
-    "verify:rooms": "tsx scripts/verify-room-runtime.ts && tsx scripts/verify-comment-sessions.ts && tsx scripts/verify-export.ts",
-    "verify:room-browsers": "tsx scripts/verify-room-browsers.ts",
+    "verify:rooms": "node --import tsx scripts/verify-room-runtime.ts && node --import tsx scripts/verify-comment-sessions.ts && node --import tsx scripts/verify-export.ts",
+    "verify:room-browsers": "node --import tsx scripts/verify-room-browsers.ts",
     "verify:workspace": "node scripts/verify-workspace.mjs",
     "prepare": "husky",
     "bump": "bumpp --no-commit --no-tag --no-push && changelogen --output",
@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "electron-updater": "6.6.2",
-    "playwright": "^1.50.0"
+    "playwright": "^1.59.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.10",
