@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { AUTO_REPLY } from '@/constants'
-import { useAccounts } from './useAccounts'
+import { roomCanRun, roomExists, useAccounts } from './useAccounts'
 import { useAutoMessageStore } from './useAutoMessage'
 import { useAutoPopUpStore } from './useAutoPopUp'
 import { getSavedReplySessions, useAutoReplyStore, useRoomCommentHandler } from './useAutoReply'
@@ -33,10 +33,12 @@ export function useRoomRuntime() {
     // Listen first. A state transition in flight invalidates the snapshot, then we read it again.
     const unsubscribe = [
       api.on(liveControl.connectedEvent, id => {
+        if (!roomExists(id)) return
         revision++
         live.setIsConnected(id, 'connected')
       }),
       api.on(liveControl.disconnectedEvent, id => {
+        if (!roomExists(id)) return
         revision++
         delete savedReplies[id]
         live.setIsConnected(id, 'disconnected')
@@ -47,33 +49,38 @@ export function useRoomRuntime() {
         toast.error(`${name(id)} 已断开连接`)
       }),
       api.on(liveControl.notifyAccountName, result => {
-        if (result.ok) {
+        if (result.ok && roomExists(result.accountId)) {
           revision++
           live.setAccountName(result.accountId, result.accountName || '')
         }
       }),
       api.on(autoMessage.stoppedEvent, id => {
+        if (!roomExists(id)) return
         revision++
         messages.setIsRunning(id, false)
         toast.error(`${name(id)} 自动发言已停止`)
       }),
       api.on(autoPopUp.stoppedEvent, id => {
+        if (!roomExists(id)) return
         revision++
         popup.setIsRunning(id, false)
         toast.error(`${name(id)} 自动弹窗已停止`)
       }),
       api.on(autoReply.listenerStopped, (id, error) => {
+        if (!roomExists(id)) return
         revision++
         delete savedReplies[id]
         reply.setIsListening(id, error ? 'error' : 'stopped')
         if (error) toast.error(`${name(id)} 评论监听已停止 · ${error}`)
       }),
       api.on(autoReply.sessionChanged, (id, session) => {
+        if (!roomExists(id)) return
         revision++
         if (savedReplies[id] !== session.id) delete savedReplies[id]
         reply.setSession(id, session)
       }),
       api.on(autoReply.showComment, ({ accountId, comment, sessionId }) => {
+        if (!roomCanRun(accountId)) return
         if (!syncing) {
           handleComment(comment, accountId, sessionId)
           return
@@ -93,6 +100,7 @@ export function useRoomRuntime() {
         if (atRequest !== revision) continue
         for (const room of rooms) {
           const id = room.accountId
+          if (!roomExists(id)) continue
           live.setPlatform(id, room.platform)
           live.setIsConnected(id, room.status)
           live.setAccountName(id, room.accountName)
@@ -104,14 +112,20 @@ export function useRoomRuntime() {
           reply.setIsRunning(
             id,
             Boolean(
-              listening && room.commentSession && savedReplies[id] === room.commentSession.id,
+              roomCanRun(id) &&
+                listening &&
+                room.commentSession &&
+                savedReplies[id] === room.commentSession.id,
             ),
           )
           delete savedReplies[id]
         }
-        for (const id of Object.keys(savedReplies)) reply.setIsRunning(id, false)
+        for (const id of Object.keys(savedReplies)) {
+          if (roomExists(id)) reply.setIsRunning(id, false)
+        }
         syncing = false
         for (const [id, entries] of buffered) {
+          if (!roomCanRun(id)) continue
           for (const { comment, sessionId } of entries) handleComment(comment, id, sessionId)
         }
         buffered.clear()

@@ -56,7 +56,7 @@ export function AccountSetting() {
             <span className="text-sm text-muted-foreground">直播间 </span>
             <span className="font-medium">{currentAccount?.name}</span>
           </div>
-          <RoomProfileAction removeRoom />
+          <RoomProfileAction removeRoom label="删除此直播间" />
         </div>
       </CardContent>
     </Card>

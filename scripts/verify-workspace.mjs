@@ -63,7 +63,7 @@ try {
         window.workspaceCalls.push([channel, ...args])
         if (channel === 'tasks:liveControl:connect' && args[0].account.id === 'default') {
           return new Promise(resolve => {
-            window.completeConnection = () => resolve(true)
+            window.completeConnection = (connected = true) => resolve(connected)
           })
         }
         if (channel === 'tasks:autoReply:startCommentListener') {
@@ -99,6 +99,22 @@ try {
               },
             },
           ]
+        }
+        if (channel === 'account:remove') {
+          const id = args[0]
+          return new Promise((resolve, reject) => {
+            window.finishRemoval = error => {
+              // Model the main process stopping only this room before it returns the removal receipt.
+              if (id === 'default') window.completeConnection?.(false)
+              window.emitWorkspaceEvent('tasks:autoPopUp:stoppedEvent', id)
+              window.emitWorkspaceEvent('tasks:autoReply:listenerStopped', id)
+              window.emitWorkspaceEvent('tasks:liveControl:disconnectedEvent', id)
+              if (sessionStorage.getItem('recoveryRoom') === id)
+                sessionStorage.removeItem('recoveryRoom')
+              if (error) reject(new Error(error))
+              else resolve(true)
+            }
+          })
         }
         if (channel === 'chrome:resetRoomProfile' && window.failProfileReset) {
           window.failProfileReset = false
@@ -303,24 +319,19 @@ try {
   await button('确认清除').click()
   await page.getByRole('alertdialog').waitFor({ state: 'hidden' })
   assert.equal(await legacyState(), '')
-  await roomB.click()
-  await link('直播间设置').click()
-  await page.evaluate(
-    id => window.emitWorkspaceEvent('tasks:liveControl:disconnectedEvent', id),
-    idB,
-  )
-  await button('删除直播间').click()
-  await button('取消').click()
-  await roomB.waitFor()
-  await button('删除直播间').click()
-  await page
-    .getByRole('alertdialog')
-    .getByText('已归档的直播评论会保留。', { exact: false })
-    .waitFor()
-  await button('确认删除').click()
-  await roomB.waitFor({ state: 'detached' })
-  await roomA.waitFor()
-  assert.deepEqual(await resetCalls(), ['default', 'default', idB])
+  const removalCalls = () =>
+    page.evaluate(() =>
+      window.workspaceCalls.filter(([channel]) => channel === 'account:remove').map(([, id]) => id),
+    )
+  const readAccounts = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('accounts-storage')).state)
+  const dialogFor = name => page.getByRole('alertdialog', { name: `删除直播间「${name}」？` })
+  const finishRemoval = error => page.evaluate(reason => window.finishRemoval(reason), error)
+  const runningB = roomB.filter({ hasText: '已连接 · 弹窗 · 监听' })
+
+  // Reset is a separate operation. Its confirmation and retry must never delete a workspace.
+  assert.deepEqual(await resetCalls(), ['default', 'default'])
+  assert.deepEqual(await removalCalls(), [])
   await page.getByRole('tab', { name: /^待登录/ }).click()
   await button('连接直播控制台').click()
   await page.getByRole('tab', { name: /^待登录.*已连接/ }).waitFor()
@@ -329,8 +340,119 @@ try {
   )
   assert.equal(unassigned.account.id, 'unassigned')
   assert.equal(unassigned.storageState, undefined)
+  // The original default room can be removed while its connection is pending.
+  await roomA.click()
+  await link('直播控制台').click()
+  await button('连接直播控制台').click()
+  await roomA.filter({ hasText: '连接中' }).waitFor()
+  await runningB.waitFor()
+  await button('删除直播间').click()
+  const dialogA = dialogFor('A 店')
+  await dialogA.waitFor()
+  assert.deepEqual(await removalCalls(), [])
+  await dialogA.getByRole('button', { name: '取消' }).click()
+  await dialogA.waitFor({ state: 'hidden' })
+  await roomA.filter({ hasText: '连接中' }).waitFor()
+  await runningB.waitFor()
+  assert.deepEqual(await removalCalls(), [])
+
+  await button('删除直播间').click()
+  await dialogA.getByRole('button', { name: '确认删除' }).click()
+  assert.deepEqual(await removalCalls(), ['default'])
+  assert.ok((await readAccounts()).accounts.some(room => room.id === 'default'))
+  await finishRemoval()
+  await roomA.waitFor({ state: 'detached' })
+  await runningB.waitFor()
+  const remaining = await readAccounts()
+  assert.equal(remaining.accounts.length, 2)
+  assert.ok(remaining.accounts.some(room => room.id === remaining.currentAccountId))
+  await page.waitForURL(url => url.hash.includes(`/rooms/${remaining.currentAccountId}`))
+  assert.equal(remaining.roomPages.default, undefined)
+  const chromeAfterRemoval = await page.evaluate(
+    () => JSON.parse(localStorage.getItem('chrome-config')).state,
+  )
+  assert.equal(chromeAfterRemoval.contexts.default, undefined)
+  assert.equal(chromeAfterRemoval.contexts[idB].path, '/room-b/browser')
+  assert.equal(chromeAfterRemoval.defaultPath, '/shared/browser')
+  for (const storageKey of ['auto-popup-storage', 'live-control-storage', 'red-packet-storage']) {
+    const contexts = await page.evaluate(
+      key => JSON.parse(localStorage.getItem(key)).state.contexts,
+      storageKey,
+    )
+    assert.equal(contexts.default, undefined, storageKey)
+  }
+
+  // A running listener and popup can be deleted directly from the room's settings.
+  await roomB.click()
+  await link('直播间设置').click()
+  await button('删除此直播间').click()
+  const dialogB = dialogFor('B 店')
+  await dialogB.getByText('已归档的直播评论会保留。', { exact: false }).waitFor()
+  assert.deepEqual(await removalCalls(), ['default'])
+  const confirmB = await dialogB.getByRole('button', { name: '确认删除' }).elementHandle()
+  await confirmB.click()
+  assert.equal(await confirmB.isDisabled(), true)
+  await confirmB.evaluate(node => node.click())
+  assert.deepEqual(await removalCalls(), ['default', idB])
+  assert.ok((await readAccounts()).accounts.some(room => room.id === idB))
+  await finishRemoval('模拟资料清理失败')
+  await dialogB.getByRole('alert').filter({ hasText: '模拟资料清理失败' }).waitFor()
+  assert.ok((await readAccounts()).accounts.some(room => room.id === idB))
+  await dialogB.getByRole('button', { name: '确认删除' }).click()
+  await finishRemoval()
+  await roomB.waitFor({ state: 'detached' })
+  const last = page.getByRole('tab', { name: /^待登录/ })
+  await last.filter({ hasText: '已连接' }).waitFor()
+  await page.waitForURL(url => url.hash.includes('/rooms/unassigned'))
+  assert.equal(await last.getAttribute('aria-selected'), 'true')
+  assert.deepEqual(await resetCalls(), ['default', 'default'])
+  assert.deepEqual(await removalCalls(), ['default', idB, idB])
+
+  // Leave a prior room page in browser history, then delete the final workspace.
+  await link('直播间设置').click()
+  await link('直播控制台').click()
+  await button('删除直播间').click()
+  await dialogFor('待登录').getByRole('button', { name: '确认删除' }).click()
+  assert.deepEqual(await removalCalls(), ['default', idB, idB, 'unassigned'])
+  assert.deepEqual((await readAccounts()).pendingRemovals, ['unassigned'])
+  // Reload between confirmation and receipt. Only that already-authorized deletion is retried.
+  await page.reload()
+  await page.waitForFunction(() => typeof window.finishRemoval === 'function')
+  assert.deepEqual(await removalCalls(), ['unassigned'])
+  assert.deepEqual((await readAccounts()).accounts.map(room => room.id), ['unassigned'])
+  await finishRemoval()
+  const empty = page.getByRole('heading', { name: '暂无直播间' })
+  await empty.waitFor()
+  assert.equal(await page.getByRole('tab').count(), 0)
+  const afterDeletion = await readAccounts()
+  assert.deepEqual(afterDeletion.accounts, [])
+  assert.deepEqual(afterDeletion.pendingRemovals, [])
+  await page.goBack()
+  await empty.waitFor()
+  await page.goto('https://workspace.test/#/rooms/default/auto-reply')
+  await empty.waitFor()
+  await page.reload()
+  await empty.waitFor()
+  assert.equal(await page.getByRole('tab').count(), 0)
+  assert.deepEqual((await readAccounts()).accounts, [])
+  await button('添加直播间').click()
+  await page.getByRole('textbox', { name: '直播间名称' }).fill('重建门店')
+  await button('添加').click()
+  const replacement = page.getByRole('tab', { name: /^重建门店/ })
+  await replacement.waitFor()
+  const recreated = await readAccounts()
+  assert.equal(recreated.accounts.length, 1)
+  assert.equal(recreated.accounts[0].name, '重建门店')
+  assert.equal(recreated.currentAccountId, recreated.accounts[0].id)
+  assert.notEqual(recreated.currentAccountId, 'default')
+  await page.waitForURL(url => url.hash.includes(`/rooms/${recreated.currentAccountId}`))
+  await page.reload()
+  await replacement.waitFor()
+  assert.equal(await page.getByRole('tab').count(), 1)
   assert.deepEqual(errors, [])
-  console.log('✓ 双房间连接与任务、换场与刷新恢复、旧登录归属、浏览器资料清理确认与失败重试均通过')
+  console.log(
+    '✓ 双房间连接与任务、换场与刷新恢复、旧登录归属、资料重置、删除确认与重试、后台房间隔离、末房删除及空态恢复均通过',
+  )
 } catch (error) {
   console.error(page.url(), errors, (await page.locator('body').textContent())?.slice(0, 1400))
   throw error

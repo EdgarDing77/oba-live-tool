@@ -1,5 +1,5 @@
 import { RefreshCwIcon, TerminalIcon } from 'lucide-react'
-import { Suspense } from 'react'
+import { Suspense, useEffect } from 'react'
 import { Outlet, useMatch } from 'react-router'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import LogDisplayer from '@/components/common/LogDisplayer'
@@ -18,10 +18,11 @@ import { useIpcListener } from './hooks/useIpc'
 import './App.css'
 import { Button } from './components/ui/button'
 import { UpdateDialog } from './components/update/UpdateDialog'
-import { useAccounts } from './hooks/useAccounts'
+import { removeRoom, roomExists, useAccounts } from './hooks/useAccounts'
 import { useGlobalPopupShortcuts } from './hooks/useAutoPopUp'
 import { useChromeConfigStore } from './hooks/useChromeConfig'
 import { useRoomRuntime } from './hooks/useRoomRuntime'
+import { useToast } from './hooks/useToast'
 import { useUpdateConfigStore, useUpdateStore } from './hooks/useUpdate'
 
 function useGlobalIpcListener() {
@@ -29,7 +30,7 @@ function useGlobalIpcListener() {
   const enableAutoCheckUpdate = useUpdateConfigStore(s => s.enableAutoCheckUpdate)
   const handleUpdate = useUpdateStore.use.handleUpdate()
   useIpcListener(IPC_CHANNELS.chrome.saveState, (id, state) => {
-    setStorageState(id, state)
+    if (roomExists(id)) setStorageState(id, state)
   })
 
   useIpcListener(IPC_CHANNELS.app.notifyUpdate, info => {
@@ -51,6 +52,20 @@ function App() {
 
   useGlobalIpcListener()
   const runtime = useRoomRuntime()
+  const { toast } = useToast()
+  useEffect(() => {
+    let active = true
+    const store = useAccounts.getState()
+    for (const id of store.pendingRemovals) {
+      const name = store.accounts.find(room => room.id === id)?.name ?? '直播间'
+      removeRoom(id).catch(() => {
+        if (active) toast.error(`「${name}」删除未完成，可从直播间标签旁重试。`)
+      })
+    }
+    return () => {
+      active = false
+    }
+  }, [toast])
 
   const handleRefresh = () => {
     window.location.reload()

@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
-import { useAccounts } from './useAccounts'
+import { roomCanRun, useAccounts } from './useAccounts'
 import { useToast } from './useToast'
 
 /**
@@ -72,6 +72,7 @@ export function useTaskControl<T extends TaskType>(params: UseTaskControlParams<
       )
     }
 
+    if (!roomCanRun(accountId)) return
     if (result) {
       setIsRunning(true)
       toast.success(startSuccessMessage || `${taskType} 任务已启动`)
@@ -98,7 +99,7 @@ export function useTaskControl<T extends TaskType>(params: UseTaskControlParams<
     } else {
       await window.ipcRenderer.invoke(IPC_CHANNELS.tasks.autoPopUp.stop, accountId)
     }
-    setIsRunning(false)
+    if (roomCanRun(accountId)) setIsRunning(false)
   }, [setIsRunning, accountId, taskType])
 
   return {

@@ -76,6 +76,7 @@ export const IPC_CHANNELS = {
     quitAndInstall: 'updater:quitAndInstall',
   },
   account: {
+    remove: 'account:remove',
     switch: 'account:switch',
   },
   log: 'log',

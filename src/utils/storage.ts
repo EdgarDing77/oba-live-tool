@@ -68,17 +68,22 @@ export function getAccountData<T>(storageKey: string, accountId: string): T | un
  * 删除指定账号在指定存储键中的数据
  */
 export function removeAccountData(storageKey: string, accountId: string): void {
-  try {
-    const data = localStorage.getItem(storageKey)
-    if (!data) return
+  const data = localStorage.getItem(storageKey)
+  if (!data) return
 
-    const parsed = JSON.parse(data)
-    if (parsed.state?.contexts?.[accountId]) {
-      delete parsed.state.contexts[accountId]
-      localStorage.setItem(storageKey, JSON.stringify(parsed))
-    }
+  let contexts: Record<string, unknown> | undefined
+  let parsed: { state?: { contexts?: Record<string, unknown> } }
+  try {
+    parsed = JSON.parse(data)
+    contexts = parsed?.state?.contexts
   } catch (error) {
-    console.error(`Failed to remove account data for ${storageKey}:`, error)
+    // A malformed legacy entry cannot be attributed to this room. Preserve it for recovery.
+    console.warn(`无法读取 ${storageKey}，已保留原始数据`, error)
+    return
+  }
+  if (contexts && Object.hasOwn(contexts, accountId)) {
+    delete contexts[accountId]
+    localStorage.setItem(storageKey, JSON.stringify(parsed))
   }
 }
 
@@ -87,7 +92,7 @@ export function removeAccountData(storageKey: string, accountId: string): void {
  * 包括所有按账号存储的配置
  */
 export function clearAccountStorage(accountId: string): void {
-  if (!accountId || accountId === 'default') return
+  if (!accountId) return
 
   for (const key of ACCOUNT_BASED_STORAGE_KEYS) {
     removeAccountData(key, accountId)
@@ -116,7 +121,10 @@ export function clearDeprecatedStorage(): number {
  * @returns 清理的孤立数据数量
  */
 export function cleanupOrphanedAccountData(): number {
-  const validAccountIds = new Set(getExistingAccountIds())
+  const accounts = getExistingAccountIds()
+  // 没有可用的账号清单时，不根据缺失的数据判断房间已删除。
+  if (!accounts) return 0
+  const validAccountIds = new Set(accounts)
   let totalCount = 0
 
   for (const storageKey of ACCOUNT_BASED_STORAGE_KEYS) {
@@ -131,9 +139,6 @@ export function cleanupOrphanedAccountData(): number {
       let hasChanges = false
       let count = 0
       for (const accountId of contextKeys) {
-        // 跳过默认账号
-        if (accountId === 'default') continue
-
         // 如果账号不存在于账号列表中，删除其数据
         if (!validAccountIds.has(accountId)) {
           delete contexts[accountId]
@@ -172,16 +177,21 @@ export function performFullCleanup(): number {
 /**
  * 获取账号列表
  */
-function getExistingAccountIds(): string[] {
+function getExistingAccountIds(): string[] | undefined {
   try {
     const accountsData = localStorage.getItem(STORAGE_KEYS.ACCOUNTS)
-    if (!accountsData) return []
+    if (!accountsData) return
 
     const parsed = JSON.parse(accountsData)
-    const accounts = parsed.state?.accounts || []
-    return accounts.map((acc: { id: string }) => acc.id)
+    const accounts = parsed.state?.accounts
+    if (
+      !Array.isArray(accounts) ||
+      !accounts.every(account => typeof account?.id === 'string' && account.id)
+    )
+      return
+    return accounts.map(account => account.id)
   } catch {
-    return []
+    return undefined
   }
 }
 
@@ -204,6 +214,7 @@ export function autoCleanupStorage(): void {
   // 检查是否需要执行版本迁移清理
   const storedVersion = localStorage.getItem(STORAGE_VERSION_KEY)
   if (storedVersion !== APP_VERSION) {
-    performFullCleanup()
+    cleanupOrphanedAccountData()
+    localStorage.setItem(STORAGE_VERSION_KEY, APP_VERSION)
   }
 }

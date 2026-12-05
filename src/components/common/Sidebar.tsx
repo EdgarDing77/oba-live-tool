@@ -54,8 +54,7 @@ function NavigationGroup({ label, links }: { label: string; links: SidebarLink[]
   )
 }
 
-export default function Sidebar() {
-  const accountId = useAccounts(s => s.currentAccountId)
+function RoomNavigation({ accountId }: { accountId: string }) {
   const platform = useCurrentLiveControl(context => context.platform)
   const message = useCurrentAutoMessage(context => context.isRunning)
   const popup = useCurrentAutoPopUp(context => context.isRunning)
@@ -101,9 +100,14 @@ export default function Sidebar() {
     icon: <CarbonSettings />,
   })
 
+  return <NavigationGroup label="直播间功能" links={links} />
+}
+
+export default function Sidebar() {
+  const accountId = useAccounts(s => s.currentAccountId)
   return (
     <aside className="w-44 shrink-0 space-y-6 overflow-y-auto border-r bg-background px-3 py-5 [&_svg]:size-5">
-      <NavigationGroup label="直播间功能" links={links} />
+      {accountId && <RoomNavigation accountId={accountId} />}
       <NavigationGroup
         label="全局功能"
         links={[

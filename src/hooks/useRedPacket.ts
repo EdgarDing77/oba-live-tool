@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import { EVENTS, eventEmitter } from '@/utils/events'
-import { useAccounts } from './useAccounts'
+import { roomExists, useAccounts } from './useAccounts'
 
 interface RedPacketSettings {
   cooldownSeconds: number
@@ -37,10 +37,12 @@ export const useRedPacketStore = create<RedPacketStore>()(
         sending: {},
         setSending: (id, sending) =>
           set(state => {
+            if (!roomExists(id)) return
             state.sending[id] = sending
           }),
         updateSettings: (id, settings) =>
           set(state => {
+            if (!roomExists(id)) return
             state.contexts[id] = { ...defaultRedPacketSettings, ...state.contexts[id], ...settings }
           }),
       }

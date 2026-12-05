@@ -5,7 +5,7 @@ import { immer } from 'zustand/middleware/immer'
 import { AUTO_REPLY } from '@/constants'
 import { EVENTS, eventEmitter } from '@/utils/events'
 import { matchObject, viewerCommentHistory } from '@/utils/filter'
-import { useAccounts } from './useAccounts'
+import { roomCanRun, roomExists, useAccounts } from './useAccounts'
 import type { ChatMessage } from './useAIChat'
 import { type AIProvider, useAIProviderStore } from './useAIProvider'
 import { type AutoReplyConfig, getRoomReplyConfig } from './useAutoReplyConfig'
@@ -129,6 +129,7 @@ export const useAutoReplyStore = create<AutoReplyState & AutoReplyAction>()(
         }),
       setIsListening: (accountId, isListening) =>
         set(state => {
+          if (!roomExists(accountId)) return
           const context = ensureContext(state, accountId)
           if (isListening === 'stopped' || isListening === 'error') {
             context.revision++
@@ -442,6 +443,7 @@ export function useRoomCommentHandler() {
             const isCurrent = () => {
               const latest = useAutoReplyStore.getState().contexts[accountId]
               return (
+                roomCanRun(accountId) &&
                 latest?.revision === currentContext.revision &&
                 latest.session?.id === sessionId &&
                 latest.isRunning &&

@@ -8,6 +8,7 @@ import { useAutoReplyStore } from '@/hooks/useAutoReply'
 import { useLiveControlStore } from '@/hooks/useLiveControl'
 import { useToast } from '@/hooks/useToast'
 import { cn } from '@/lib/utils'
+import { RoomProfileAction } from '@/pages/SettingsPage/components/RoomProfileAction'
 import { roomPath } from '@/router/RoomWorkspace'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
@@ -105,6 +106,7 @@ export function RoomTabs() {
       >
         <Plus className="size-4" /> 添加直播间
       </Button>
+      <RoomProfileAction removeRoom roomId={activeId ?? ''} />
       <Dialog open={adding} onOpenChange={setAdding}>
         <DialogContent>
           <DialogHeader>

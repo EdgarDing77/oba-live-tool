@@ -172,6 +172,16 @@ export class CommentSessionArchive {
     else writer.end()
   }
 
+  async releaseAccount(accountId: string) {
+    const prefix = this.accountDir(accountId) + path.sep
+    for (const [dir, writer] of this.writers) {
+      if (dir.startsWith(prefix)) this.endWriter(dir, writer)
+    }
+    const pending = Array.from(this.closing).filter(([dir]) => dir.startsWith(prefix))
+    await Promise.all(pending.map(([, done]) => done))
+    this.lastSessions.delete(accountId)
+  }
+
   async closeAll() {
     for (const [dir, writer] of this.writers) this.endWriter(dir, writer)
     await Promise.all(this.closing.values())

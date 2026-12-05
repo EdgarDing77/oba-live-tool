@@ -12,33 +12,47 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { useAccounts } from '@/hooks/useAccounts'
+import { removeRoom, roomExists, useAccounts } from '@/hooks/useAccounts'
 import { useChromeConfigStore } from '@/hooks/useChromeConfig'
-import { useCurrentLiveControl } from '@/hooks/useLiveControl'
+import { useLiveControlStore } from '@/hooks/useLiveControl'
 import { useToast } from '@/hooks/useToast'
 
-export function RoomProfileAction({ removeRoom = false }: { removeRoom?: boolean }) {
-  const room = useAccounts(s => s.getCurrentAccount())
-  const connection = useCurrentLiveControl(s => s.isConnected)
-  const [open, setOpen] = useState(false)
+interface RoomProfileActionProps {
+  removeRoom?: boolean
+  roomId?: string
+  label?: string
+}
+
+export function RoomProfileAction({
+  removeRoom: deleting = false,
+  roomId,
+  label,
+}: RoomProfileActionProps) {
+  const room = useAccounts(s => s.accounts.find(a => a.id === (roomId ?? s.currentAccountId)))
+  const [target, setTarget] = useState<Account>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
+  const connection = useLiveControlStore(
+    s => s.contexts[target?.id ?? room?.id ?? '']?.isConnected ?? 'disconnected',
+  )
   const { toast } = useToast()
-  if (!room) return null
-  const { id, name } = room
-  const locked = connection !== 'disconnected' || (removeRoom && id === 'default')
-  const label = removeRoom ? '删除直播间' : '清除浏览器资料'
+  const locked = !deleting && connection !== 'disconnected'
+  const actionLabel = label ?? (deleting ? '删除直播间' : '清除浏览器资料')
 
   async function confirm() {
-    if (busy || locked) return
+    if (!target || busy || locked) return
+    const { id, name } = target
     setBusy(true)
     setFailure('')
     try {
-      await window.ipcRenderer.invoke(IPC_CHANNELS.chrome.resetRoomProfile, id)
-      useChromeConfigStore.getState().setStorageState(id, '')
-      if (removeRoom) useAccounts.getState().removeAccount(id)
-      setOpen(false)
-      toast.success(removeRoom ? `已删除直播间「${name}」` : `已清除「${name}」的浏览器资料`)
+      if (deleting) {
+        await removeRoom(id)
+      } else {
+        await window.ipcRenderer.invoke(IPC_CHANNELS.chrome.resetRoomProfile, id)
+        if (roomExists(id)) useChromeConfigStore.getState().setStorageState(id, '')
+      }
+      setTarget(undefined)
+      toast.success(deleting ? `已删除直播间「${name}」` : `已清除「${name}」的浏览器资料`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       setFailure(`清理未完成 · ${message}`)
@@ -52,33 +66,33 @@ export function RoomProfileAction({ removeRoom = false }: { removeRoom?: boolean
       <Button
         variant="destructive"
         size="sm"
-        disabled={busy || locked}
+        className="shrink-0"
+        title={room ? `${actionLabel} · ${room.name}` : '请先选择直播间'}
+        disabled={!room || busy || locked}
         onClick={() => {
           setFailure('')
-          setOpen(true)
+          setTarget(room)
         }}
       >
-        {removeRoom ? <TrashIcon /> : <EraserIcon />}
-        {removeRoom && id === 'default'
-          ? '默认直播间'
-          : connection !== 'disconnected'
-            ? '请先断开此直播间'
-            : label}
+        {deleting ? <TrashIcon /> : <EraserIcon />}
+        {locked ? '请先断开此直播间' : actionLabel}
       </Button>
       <AlertDialog
-        open={open}
-        onOpenChange={value => {
-          if (!busy) setOpen(value)
+        open={Boolean(target)}
+        onOpenChange={open => {
+          if (!open && !busy) setTarget(undefined)
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {removeRoom ? `删除直播间「${name}」？` : `清除「${name}」的浏览器资料？`}
+              {deleting
+                ? `删除直播间「${target?.name}」？`
+                : `清除「${target?.name}」的浏览器资料？`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {removeRoom
-                ? '将删除本机上的直播间配置、任务设置及此房间所有平台的浏览器资料。'
+              {deleting
+                ? '将停止此房间运行中的任务，断开连接，并删除本机的房间配置、任务设置及其所有平台的浏览器资料。'
                 : '将清除本直播间在所有平台的登录信息、站点数据和缓存，下次连接需要重新登录。'}
               已归档的直播评论会保留。
             </AlertDialogDescription>
@@ -89,7 +103,7 @@ export function RoomProfileAction({ removeRoom = false }: { removeRoom?: boolean
             </p>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>{failure ? '关闭' : '取消'}</AlertDialogCancel>
             <AlertDialogAction
               disabled={busy || locked}
               onClick={event => {
@@ -97,7 +111,7 @@ export function RoomProfileAction({ removeRoom = false }: { removeRoom?: boolean
                 void confirm()
               }}
             >
-              {busy ? '正在清理…' : removeRoom ? '确认删除' : '确认清除'}
+              {busy ? '正在清理…' : deleting ? '确认删除' : '确认清除'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

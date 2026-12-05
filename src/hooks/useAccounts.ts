@@ -1,19 +1,18 @@
+import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import { EVENTS, eventEmitter } from '@/utils/events'
-
-interface Account {
-  id: string
-  name: string
-}
+import { clearAccountStorage } from '@/utils/storage'
 
 interface AccountsStore {
   accounts: Account[]
   currentAccountId: string
   roomPages: Record<string, string>
+  pendingRemovals: string[]
   addAccount: (name: string) => string
-  removeAccount: (id: string) => void
+  markRemovalPending: (id: string) => void
+  finishRemoval: (id: string) => void
   openRoomPage: (id: string, page: string) => void
   getCurrentAccount: () => Account | undefined
   updateAccountName: (id: string, name: string) => void
@@ -25,35 +24,43 @@ export const useAccounts = create<AccountsStore>()(
       accounts: [{ id: 'default', name: '默认账号' }],
       currentAccountId: 'default',
       roomPages: {},
+      pendingRemovals: [],
 
-      addAccount: (name: string) => {
-        const newId = crypto.randomUUID()
+      addAccount: name => {
+        const id = crypto.randomUUID()
         set(state => {
-          state.accounts.push({
-            id: newId,
-            name,
-          })
-          eventEmitter.emit(EVENTS.ACCOUNT_ADDED, newId, name)
+          state.accounts.push({ id, name })
+          if (!state.currentAccountId) state.currentAccountId = id
         })
-        return newId
+        eventEmitter.emit(EVENTS.ACCOUNT_ADDED, id, name)
+        return id
       },
 
-      removeAccount: (id: string) => {
+      markRemovalPending: id => {
+        if (get().pendingRemovals.includes(id)) return
         set(state => {
-          if (id === 'default') {
-            return
-          }
+          state.pendingRemovals.push(id)
+        })
+      },
+
+      finishRemoval: id => {
+        // Until the last write succeeds, the persisted room and pending request can both be retried.
+        eventEmitter.emit(EVENTS.ACCOUNT_REMOVED, id)
+        clearAccountStorage(id)
+        set(state => {
+          const index = state.accounts.findIndex(room => room.id === id)
+          if (index !== -1) state.accounts.splice(index, 1)
           delete state.roomPages[id]
-          state.accounts = state.accounts.filter(acc => acc.id !== id)
+          state.pendingRemovals = state.pendingRemovals.filter(pending => pending !== id)
           if (state.currentAccountId === id) {
-            state.currentAccountId = 'default'
+            state.currentAccountId = state.accounts[index]?.id ?? state.accounts.at(-1)?.id ?? ''
           }
-          eventEmitter.emit(EVENTS.ACCOUNT_REMOVED, id)
         })
       },
 
       openRoomPage: (id, page) => {
-        const { currentAccountId, roomPages } = get()
+        const { accounts, currentAccountId, roomPages } = get()
+        if (!accounts.some(room => room.id === id)) return
         if (currentAccountId === id && roomPages[id] === page) return
         set(state => {
           state.currentAccountId = id
@@ -61,22 +68,55 @@ export const useAccounts = create<AccountsStore>()(
         })
       },
 
-      getCurrentAccount: () => {
-        return get().accounts.find(acc => acc.id === get().currentAccountId)
-      },
+      getCurrentAccount: () =>
+        get().accounts.find(account => account.id === get().currentAccountId),
 
-      updateAccountName: (id: string, name: string) => {
+      updateAccountName: (id, name) =>
         set(state => {
-          const account = state.accounts.find(acc => acc.id === id)
-          if (account) {
-            account.name = name
-            // eventEmitter.emit(EVENTS.ACCOUNT_UPDATED, id, name)
-          }
-        })
-      },
+          const room = state.accounts.find(room => room.id === id)
+          if (room) room.name = name
+        }),
     })),
     {
       name: 'accounts-storage',
+      merge: (saved, initial) => {
+        const previous = saved as Partial<AccountsStore> | undefined
+        const accounts = previous?.accounts ?? initial.accounts
+        const currentId = previous?.currentAccountId
+        const currentAccountId =
+          accounts.find(room => room.id === currentId)?.id ?? accounts[0]?.id ?? ''
+        return {
+          ...initial,
+          accounts,
+          currentAccountId,
+          roomPages: previous?.roomPages ?? {},
+          pendingRemovals: previous?.pendingRemovals ?? [],
+        }
+      },
     },
   ),
 )
+
+export function roomExists(id: string) {
+  return useAccounts.getState().accounts.some(room => room.id === id)
+}
+
+export function roomCanRun(id: string) {
+  return roomExists(id) && !useAccounts.getState().pendingRemovals.includes(id)
+}
+
+const removalRequests = new Map<string, Promise<void>>()
+
+export function removeRoom(id: string): Promise<void> {
+  const running = removalRequests.get(id)
+  if (running) return running
+  const store = useAccounts.getState()
+  if (!roomExists(id) && !store.pendingRemovals.includes(id)) return Promise.resolve()
+  store.markRemovalPending(id)
+  const request = window.ipcRenderer
+    .invoke(IPC_CHANNELS.account.remove, id)
+    .then(() => useAccounts.getState().finishRemoval(id))
+    .finally(() => removalRequests.delete(id))
+  removalRequests.set(id, request)
+  return request
+}

@@ -57,6 +57,10 @@ export class AccountSession {
     this.platform = new platformFactory[platformName]()
   }
 
+  get isClosed() {
+    return this.closed
+  }
+
   connect(config: BrowserConfig) {
     this.connection ??= this.open(config)
     return this.connection
@@ -140,17 +144,19 @@ export class AccountSession {
   }
 
   async disconnect() {
-    if (this.closed) return
+    const notify = !this.closed
     this.closed = true
     this.isReady = false
     const session = this.browserSession
     session?.page.off('close', this.onPageClosed)
     this.tasks.close()
-    windowManager.send(IPC_CHANNELS.tasks.liveControl.disconnectedEvent, this.account.id)
+    if (notify)
+      windowManager.send(IPC_CHANNELS.tasks.liveControl.disconnectedEvent, this.account.id)
     try {
       await session?.close()
     } catch (error) {
       this.logger.error('无法关闭直播间浏览器上下文：', error)
+      throw error
     }
     // 正在创建的上下文会在 openBrowser 中检查 closed 并释放自己。
     await this.connection?.catch(() => {})

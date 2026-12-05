@@ -29,6 +29,10 @@ function setupIpcHandlers() {
     return providerService.providers
   })
 
+  typedIpcMainHandle(IPC_CHANNELS.account.remove, (_, accountId) => {
+    return accountManager.removeRoom(accountId)
+  })
+
   typedIpcMainHandle(IPC_CHANNELS.account.switch, (_, { account }) => {
     accountManager.setAccountName(account.id, account.name)
   })

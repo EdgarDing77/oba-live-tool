@@ -153,6 +153,7 @@ export interface IpcChannels {
   [IPC_CHANNELS.app.getProviders]: () => Record<string, ProviderInfo>
   [IPC_CHANNELS.app.providersUpdated]: (providers: Record<string, ProviderInfo>) => void
 
+  [IPC_CHANNELS.account.remove]: (accountId: string) => void
   [IPC_CHANNELS.account.switch]: (params: { account: Account }) => void
 
   // Log

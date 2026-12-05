@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readlink, rename, rm, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import path from 'node:path'
 import { type BrowserContext, chromium, type Page } from 'playwright'
 
@@ -71,6 +72,22 @@ async function markLegacyConsumed(file: string, value: string) {
   }
 }
 
+/** Chromium on macOS/Linux may leave a host-PID symlink after a crash. */
+async function profileInUse(profile: string) {
+  const lock = path.join(profile, 'SingletonLock')
+  if (!(await exists(lock))) return false
+  const target = await readlink(lock).catch(() => '')
+  const match = /^(.+)-([1-9]\d*)$/.exec(target)
+  if (match?.[1] === hostname()) {
+    try {
+      process.kill(Number(match[2]), 0)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    }
+  }
+  return true
+}
+
 async function privateDirectory(dir: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 })
   if (!(await lstat(dir)).isDirectory()) throw new Error('浏览器资料路径必须是本机目录')
@@ -85,15 +102,23 @@ export class BrowserSessionManager {
 
   constructor(private profileRoot?: string) {}
 
-  private async accountDirectory(accountId: string) {
+  private async profileLocations(accountId: string) {
     if (typeof accountId !== 'string' || !accountId.trim()) throw new Error('直播间标识无效')
     const root =
       this.profileRoot ??
       path.join((await import('electron')).app.getPath('userData'), 'browser-profiles')
     await privateDirectory(root)
-    const accountDir = path.join(root, createHash('sha256').update(accountId).digest('hex'))
-    await privateDirectory(accountDir)
-    return accountDir
+    const key = createHash('sha256').update(accountId).digest('hex')
+    const retiredRoot = path.join(root, '.removed')
+    await privateDirectory(retiredRoot)
+    return { dir: path.join(root, key), retired: path.join(retiredRoot, key) }
+  }
+
+  private async accountDirectory(accountId: string) {
+    const { dir, retired } = await this.profileLocations(accountId)
+    if (await exists(retired)) throw new Error('此直播间已删除')
+    await privateDirectory(dir)
+    return dir
   }
 
   async createSession(
@@ -153,7 +178,16 @@ export class BrowserSessionManager {
     browser?.once('disconnected', release)
     if (!browser) context.once('close', release)
     let closing: Promise<void> | undefined
-    const close = () => (closing ??= context.close().finally(release))
+    const close = () => {
+      closing ??= context
+        .close()
+        .then(release)
+        .catch(error => {
+          closing = undefined
+          throw error
+        })
+      return closing
+    }
     try {
       if (legacy) {
         await context.setStorageState(legacy)
@@ -164,6 +198,40 @@ export class BrowserSessionManager {
     } catch (error) {
       await close()
       throw error
+    }
+  }
+
+  async removeRoomProfiles(accountId: string) {
+    if (this.resetting.has(accountId)) throw new Error('正在处理本直播间资料')
+    this.resetting.add(accountId)
+    try {
+      // A previous close may have failed. Retry it before touching any profile on disk.
+      const room = this.rooms.get(accountId)
+      if (room) await (await room.ready).close()
+      const { dir, retired } = await this.profileLocations(accountId)
+      const hasProfiles = await exists(dir)
+      const alreadyRetired = await exists(retired)
+      for (const folder of [hasProfiles ? dir : null, alreadyRetired ? retired : null]) {
+        if (!folder) continue
+        if (!(await lstat(folder)).isDirectory()) throw new Error('直播间资料路径无效')
+        for (const entry of await readdir(folder, { withFileTypes: true })) {
+          if (entry.isDirectory() && (await profileInUse(path.join(folder, entry.name)))) {
+            throw new Error('浏览器资料仍被占用，请关闭对应 Chrome 窗口后重试')
+          }
+        }
+      }
+      // Rename first: an interrupted purge can be replayed, but this ID cannot launch again.
+      if (!alreadyRetired) {
+        if (hasProfiles) await rename(dir, retired)
+        else await mkdir(retired, { mode: 0o700 })
+      }
+      const options = { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }
+      if (hasProfiles && alreadyRetired) await rm(dir, options)
+      for (const entry of await readdir(retired)) {
+        await rm(path.join(retired, entry), options)
+      }
+    } finally {
+      this.resetting.delete(accountId)
     }
   }
 

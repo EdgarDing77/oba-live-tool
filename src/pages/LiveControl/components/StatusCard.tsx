@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
-import { useAccounts } from '@/hooks/useAccounts'
+import { roomCanRun, useAccounts } from '@/hooks/useAccounts'
 import {
   useChromeConfigStore,
   useCurrentChromeConfig,
@@ -120,6 +120,7 @@ const ConnectToLiveControl = React.memo(() => {
         account,
       })
 
+      if (!roomCanRun(account.id)) return
       if (result) {
         setIsConnected('connected')
         toast.success(`${account.name} 已连接到直播控制台`)
@@ -127,6 +128,7 @@ const ConnectToLiveControl = React.memo(() => {
         throw new Error('连接直播控制台失败')
       }
     } catch (error) {
+      if (!account || !roomCanRun(account.id)) return
       setIsConnected('disconnected')
       toast.error(error instanceof Error ? error.message : '连接直播控制台失败')
     }
@@ -142,6 +144,7 @@ const ConnectToLiveControl = React.memo(() => {
         IPC_CHANNELS.tasks.liveControl.disconnect,
         account.id,
       )
+      if (!roomCanRun(account.id)) return
       if (!closed) throw new Error('断开连接失败')
       setIsConnected('disconnected')
       toast.success(`${account.name} 已断开连接`)

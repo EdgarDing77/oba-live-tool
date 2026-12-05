@@ -1,4 +1,4 @@
-import { BugIcon, ExternalLinkIcon, FileTextIcon, Trash2Icon } from 'lucide-react'
+import { BugIcon, ExternalLinkIcon, FileTextIcon, FolderOpenIcon, Trash2Icon } from 'lucide-react'
 import { IPC_CHANNELS } from 'shared/ipcChannels'
 import { SimpleIconsGithub } from '@/components/icons/simpleIcons'
 import { Button } from '@/components/ui/button'
@@ -11,6 +11,14 @@ export function OtherSetting() {
 
   const handleOpenLogFolder = async () => {
     await window.ipcRenderer.invoke(IPC_CHANNELS.app.openLogFolder)
+  }
+
+  const openArchiveFolder = async () => {
+    try {
+      await window.ipcRenderer.invoke(IPC_CHANNELS.commentExport.openFolder)
+    } catch {
+      toast.error('打开评论归档目录失败')
+    }
   }
 
   const handleOpenGitHub = async () => {
@@ -49,6 +57,19 @@ export function OtherSetting() {
       </CardHeader>
       <CardContent>
         <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="space-y-1">
+              <h4 className="text-sm font-medium leading-none">历史评论</h4>
+              <p className="text-sm text-muted-foreground">
+                查看所有房间的场次文件，包括已删除的直播间。
+              </p>
+            </div>
+            <Button variant="outline" size="sm" className="gap-2" onClick={openArchiveFolder}>
+              <FolderOpenIcon className="h-4 w-4" />
+              打开评论归档
+            </Button>
+          </div>
+
           <div className="flex items-center justify-between">
             <div className="space-y-1">
               <h4 className="text-sm font-medium leading-none">运行日志</h4>

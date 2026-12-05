@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import { EVENTS, eventEmitter } from '@/utils/events'
 import { getAccountData, STORAGE_KEYS } from '@/utils/storage'
-import { useAccounts } from './useAccounts'
+import { roomExists, useAccounts } from './useAccounts'
 
 interface ChromeConfig {
   path: string
@@ -50,6 +50,7 @@ export const useChromeConfigStore = create<ChromeConfigStore>()(
           default: defaultContext(),
         },
         setPath: (accountId, path) => {
+          if (!roomExists(accountId)) return
           set(state => {
             const context = ensureContext(state, accountId)
             context.path = path
