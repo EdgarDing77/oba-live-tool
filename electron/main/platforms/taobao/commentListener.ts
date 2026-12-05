@@ -1,4 +1,4 @@
-import type { Page, Response } from 'playwright'
+import type { Frame, Page, Request, Response } from 'playwright'
 
 const API_PREFIX = 'https://h5api.m.taobao.com/h5/mtop.taobao.iliad.comment.query.anchorlatest/3.0'
 
@@ -73,50 +73,109 @@ interface ReplyJSON {
   type: string
 }
 
+interface RequestScope {
+  pageVersion: number
+  frame: Frame
+  frameVersion: number
+  broadcastVersion: number
+  liveId?: string
+}
+
 export class TaobaoCommentListener {
+  private requests = new WeakMap<Request, RequestScope>()
+  private frames = new WeakMap<Frame, number>()
+  private pageVersion = 0
+  private broadcastVersion = 0
+  private broadcastPage = 0
+  private running = false
+
   constructor(
     private page: Page,
     private handleComment: CommentCallback,
-  ) {
-    this.handleResponse = this.handleResponse.bind(this)
+    private broadcastId?: string,
+  ) {}
+
+  private onNavigation = (frame: Frame) => {
+    if (frame === this.page.mainFrame()) this.pageVersion++
+    this.frames.set(frame, (this.frames.get(frame) ?? 0) + 1)
   }
 
-  async start() {
+  private captureRequest = (request: Request) => {
+    if (!request.url().startsWith(API_PREFIX)) return
+    try {
+      const frame = request.frame()
+      this.requests.set(request, {
+        pageVersion: this.pageVersion,
+        frame,
+        frameVersion: this.frames.get(frame) ?? 0,
+        broadcastVersion: this.broadcastVersion,
+        liveId: new URL(frame.url()).searchParams.get('liveId') ?? undefined,
+      })
+    } catch {
+      // A response without an originating document needs a per-message platform ID.
+    }
+  }
+
+  start() {
+    this.running = true
+    this.page.on('framenavigated', this.onNavigation)
+    this.page.on('request', this.captureRequest)
     this.page.on('response', this.handleResponse)
   }
 
-  private async handleResponse(resp: Response) {
-    if (resp.url().startsWith(API_PREFIX)) {
-      const jsonpText = await resp.text()
-      const match = jsonpText.match(/^[^(]+\((.*)\)$/s)
-      if (match) {
-        const json = JSON.parse(match[1]) as TaobaoV3Response
-        if (!json?.data?.comments) {
-          return
-        }
-        for (const comment of json.data.comments) {
-          this.handleComment(
-            {
-              msg_type: 'taobao_comment',
-              msg_id: comment.commentId,
-              // 主播：publisherNick
-              // 观众：tbNick(publisherNick)
-              // 鉴于无需关心主播的 publisherNick，这里统一用 tbNick
-              nick_name: comment.tbNick,
-              user_id: comment.publisherId,
-              time: Number(comment.timestamp),
-              content: comment.content,
-            },
-            comment.renders?.liveId ||
-              new URL(this.page.url()).searchParams.get('liveId') ||
-              undefined,
-          )
-        }
+  private handleResponse = async (resp: Response) => {
+    if (!resp.url().startsWith(API_PREFIX)) return
+    const scope = this.requests.get(resp.request())
+    const body = await resp.text().catch(() => '')
+    if (!this.running) return
+    if (
+      scope &&
+      (scope.pageVersion !== this.pageVersion ||
+        scope.frame.isDetached() ||
+        scope.frameVersion !== (this.frames.get(scope.frame) ?? 0))
+    )
+      return
+    const match = body.match(/^[^(]+\((.*)\);?\s*$/s)
+    if (!match) return
+    const json = JSON.parse(match[1]) as TaobaoV3Response
+    for (const comment of json.data?.comments ?? []) {
+      const liveId = comment.renders?.liveId || scope?.liveId
+      if (liveId) {
+        if (
+          scope &&
+          scope.broadcastVersion !== this.broadcastVersion &&
+          liveId !== this.broadcastId
+        )
+          continue
+        if (liveId !== this.broadcastId) this.broadcastVersion++
+        this.broadcastId = liveId
+        this.broadcastPage = this.pageVersion
+      } else if (
+        !scope ||
+        scope.broadcastVersion !== this.broadcastVersion ||
+        (this.broadcastId && this.broadcastPage !== this.pageVersion)
+      ) {
+        // This request cannot be attributed to the active manual session or confirmed liveId.
+        continue
       }
+      this.handleComment(
+        {
+          msg_type: 'taobao_comment',
+          msg_id: comment.commentId,
+          nick_name: comment.tbNick,
+          user_id: comment.publisherId,
+          time: Number(comment.timestamp),
+          content: comment.content,
+        },
+        liveId ?? this.broadcastId,
+      )
     }
   }
 
   stop() {
+    this.running = false
+    this.page.off('framenavigated', this.onNavigation)
+    this.page.off('request', this.captureRequest)
     this.page.off('response', this.handleResponse)
   }
 

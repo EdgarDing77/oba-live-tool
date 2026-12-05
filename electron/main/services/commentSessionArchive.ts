@@ -77,7 +77,10 @@ export class CommentSessionArchive {
       : (resumeId ?? randomUUID())
     const selection = { ...scope, id }
     const previous = this.lastSessions.get(scope.accountId)
-    if (previous?.id === id && previous.platform === scope.platform) return previous
+    if (previous?.id === id && previous.platform === scope.platform) {
+      if (resumeId && previous.unconfirmed) throw new Error('平台场号确认前的片段无法续接')
+      return previous
+    }
     if (
       resumeId ||
       existsSync(path.join(this.sessionDir(scope.accountId, selection), 'session.json'))
@@ -102,6 +105,9 @@ export class CommentSessionArchive {
       mode: 0o600,
     })
     renameSync(temporary, meta)
+    if (this.lastSessions.get(session.accountId)?.id === session.id) {
+      this.lastSessions.set(session.accountId, { ...session, unconfirmed: true })
+    }
   }
 
   append(

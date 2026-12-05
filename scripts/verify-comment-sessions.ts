@@ -9,6 +9,7 @@ import {
   ControlListener,
   observeBroadcast,
 } from '../electron/main/platforms/douyin/commentListener'
+import { TaobaoCommentListener } from '../electron/main/platforms/taobao/commentListener'
 import { csvCell } from '../electron/main/services/commentExportFormat'
 import { CommentSessionArchive } from '../electron/main/services/commentSessionArchive'
 
@@ -93,6 +94,7 @@ async function archiveChecks(root: string) {
   const provisional = archive.select(a)
   capture(provisional, 'unconfirmed comment')
   archive.markUnconfirmed(provisional)
+  assert.throws(() => archive.select(a, undefined, provisional.id))
   assert.equal(
     (await archive.listFiles(a.accountId)).find(item => item.id === provisional.id)?.unconfirmed,
     true,
@@ -203,10 +205,56 @@ async function listenerChecks() {
   assert.equal(page.listenerCount('response'), 0)
 }
 
+async function taobaoChecks() {
+  const frame = { url: () => 'https://liveplatform.taobao.com/control', isDetached: () => false }
+  const page = Object.assign(new EventEmitter(), { mainFrame: () => frame })
+  const events: Array<[string, string | undefined]> = []
+  const listener = new TaobaoCommentListener(page as Page, (comment, id) =>
+    events.push([comment.msg_id, id]),
+  )
+  const url = () => 'https://h5api.m.taobao.com/h5/mtop.taobao.iliad.comment.query.anchorlatest/3.0'
+  function pending(id: string, liveId?: string) {
+    const request = { url, frame: () => frame }
+    page.emit('request', request)
+    const payload = { data: { comments: [{ commentId: id, renders: { liveId }, content: 'x' }] } }
+    return () =>
+      page.emit('response', {
+        url,
+        request: () => request,
+        text: async () => `cb(${JSON.stringify(payload)});`,
+      })
+  }
+  listener.start()
+  pending('manual')()
+  await tick()
+  const priorPage = pending('late-document')
+  page.emit('framenavigated', frame)
+  priorPage()
+  pending('same-manual-page')()
+  await tick()
+  const priorBroadcast = pending('late-broadcast')
+  pending('platform-identified', 'live-2')()
+  await tick()
+  priorBroadcast()
+  pending('same-verified-broadcast')()
+  await tick()
+  assert.deepEqual(events, [
+    ['manual', undefined],
+    ['same-manual-page', undefined],
+    ['platform-identified', 'live-2'],
+    ['same-verified-broadcast', 'live-2'],
+  ])
+  listener.stop()
+  assert.equal(page.listenerCount('framenavigated'), 0)
+  assert.equal(page.listenerCount('request'), 0)
+  assert.equal(page.listenerCount('response'), 0)
+}
+
 const root = await mkdtemp(path.join(tmpdir(), 'oba-comment-sessions-'))
 try {
   await archiveChecks(root)
   await listenerChecks()
+  await taobaoChecks()
   console.log(
     '通过：两房并发、同日多场、跨午夜、重启续场、手动分场、CSV 隔离与公式保护、原始文件保留、平台场号切换、迟到响应丢弃、罗盘首屏及监听释放',
   )

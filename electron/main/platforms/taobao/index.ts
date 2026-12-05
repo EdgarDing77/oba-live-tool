@@ -118,7 +118,7 @@ export class TaobaoPlatform implements IPlatform, IPerformPopup, IPerformComment
     }
     const liveId = new URL(this.mainPage.url()).searchParams.get('liveId')
     if (liveId) onSession?.(liveId)
-    this.commentListener = new TaobaoCommentListener(this.mainPage, onComment)
+    this.commentListener = new TaobaoCommentListener(this.mainPage, onComment, liveId ?? undefined)
     this.commentListener.start()
   }
 
